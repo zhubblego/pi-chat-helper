@@ -1415,10 +1415,7 @@ function panelBodyNodes(view) {
 		case "system":
 			return systemBody(view);
 		case "compaction":
-			return [
-				mdNode(view.compaction?.summary ?? ""),
-				h("div", { class: "kv" }, h("span", { text: "压缩前 tokens" }), h("b", { text: fmtTokens(view.compaction?.tokensBefore) || "?" })),
-			];
+			return [mdNode(view.compaction?.summary ?? "")];
 		case "branch":
 			return [mdNode(view.branch?.summary ?? "")];
 		case "custom":

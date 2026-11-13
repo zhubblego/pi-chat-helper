@@ -750,7 +750,7 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".context-lead"),
 	);
 	check(
-		"压缩详情抬头 chips（压缩调用开销/触发方式），正文只留摘要＋压缩前 kv",
+		"压缩详情抬头 chips（压缩调用开销/触发方式），正文只留摘要",
 		appSource.includes('chipNode("压缩调用开销"') &&
 			appSource.includes('chipNode("触发方式"') &&
 			!appSource.includes("fileListNode") &&
