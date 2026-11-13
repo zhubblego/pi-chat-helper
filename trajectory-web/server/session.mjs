@@ -169,6 +169,39 @@ function pushEvent(question, event, msgMeta) {
  * @param {string} sessionFile
  * @returns {{meta: object, questions: object[]}}
  */
+/**
+ * 被摘要区间统计：bounds 为空或区间为空返回 undefined；只统计 message 条目，
+ * 轮数按 user 消息计，字符只计 text 块（与预览口径一致）。
+ */
+function compactionZoneStats(branch, bounds, summary) {
+	if (!bounds || bounds.end <= bounds.start) return undefined;
+	let rounds = 0;
+	let messages = 0;
+	let chars = 0;
+	let firstTs;
+	let lastTs;
+	for (let i = bounds.start; i < bounds.end; i++) {
+		const z = branch[i];
+		if (!z || z.type !== "message") continue;
+		messages++;
+		if (z.message?.role === "user") rounds++;
+		chars += extractText(z.message?.content).length;
+		const t = entryTs(z);
+		if (typeof t === "number") {
+			if (firstTs === undefined) firstTs = t;
+			lastTs = t;
+		}
+	}
+	if (messages === 0) return undefined;
+	return {
+		rounds,
+		messages,
+		chars,
+		spanMs: firstTs !== undefined && lastTs !== undefined ? lastTs - firstTs : undefined,
+		summaryChars: typeof summary === "string" ? summary.length : undefined,
+	};
+}
+
 export function buildProjection(sessionFile) {
 	return buildProjectionFrom({ ...parseSessionFile(sessionFile), file: sessionFile });
 }
@@ -176,6 +209,20 @@ export function buildProjection(sessionFile) {
 /** 投影主体：吃 { header, entries, file? }（pi 原生或 codex 翻译层产出），供多源复用。 */
 export function buildProjectionFrom({ header, entries, file }) {
 	const branch = activeBranch(entries);
+
+	// 各次压缩的「被摘要区间」边界：上次压缩的 firstKept（首次为会话开头）→ 本次 firstKept；
+	// firstKept 不在链上（Codex 翻译层 compacted）时退化为压缩条目之前。区间内的原文本次被折进摘要
+	const compactionZones = new Map();
+	{
+		let prevKeptIdx = 0;
+		for (let i = 0; i < branch.length; i++) {
+			const e = branch[i];
+			if (e.type !== "compaction") continue;
+			const keptIdx = typeof e.firstKeptEntryId === "string" ? branch.findIndex((x) => x.id === e.firstKeptEntryId) : -1;
+			compactionZones.set(e.id, { start: prevKeptIdx, end: keptIdx >= 0 ? Math.min(keptIdx, i) : i });
+			prevKeptIdx = keptIdx >= 0 ? keptIdx : i + 1;
+		}
+	}
 
 	/** @type {object[]} */
 	const questions = [];
@@ -493,6 +540,20 @@ export function buildProjectionFrom({ header, entries, file }) {
 					tokensBefore: entry.tokensBefore,
 					fromHook: entry.fromHook === true,
 					usage: entry.usage ? cloneJson(entry.usage) : undefined,
+					systemMessage: entry.systemMessage
+						? typeof entry.systemMessage === "string"
+							? entry.systemMessage
+							: extractText(entry.systemMessage.content).trim() || undefined
+						: undefined,
+					details:
+						entry.details && (Array.isArray(entry.details.readFiles) || Array.isArray(entry.details.modifiedFiles))
+							? {
+									readFiles: (entry.details.readFiles ?? []).filter((s) => typeof s === "string"),
+									modifiedFiles: (entry.details.modifiedFiles ?? []).filter((s) => typeof s === "string"),
+								}
+							: undefined,
+					// 区间统计：本次被摘要的原文规模（轮/条/字符/时长），供详情面板展示压缩比
+					zone: compactionZoneStats(branch, compactionZones.get(entry.id), entry.summary),
 				},
 			});
 			continue;

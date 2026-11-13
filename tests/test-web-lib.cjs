@@ -749,6 +749,16 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("ev.inContext !== false &&") &&
 			styleSource.includes(".context-lead"),
 	);
+	check(
+		"压缩详情：开销/触发/区间/文件清单/边界跳转",
+		appSource.includes('"压缩调用开销"') &&
+			appSource.includes('hook 手动') &&
+			appSource.includes('"被摘要区间"') &&
+			appSource.includes('fileListNode("读过文件"') &&
+			appSource.includes('fileListNode("改过文件"') &&
+			appSource.includes('jumpToBoundary(c.firstKeptEntryId)') &&
+			styleSource.includes(".dv-jump"),
+	);
 
 	// ---- 会话右键菜单：复制 Session ID＋两步确认删除 ----
 	check(

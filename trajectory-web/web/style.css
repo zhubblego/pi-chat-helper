@@ -3092,6 +3092,23 @@ body[data-ds-dark-theme] .ev-panel {
 	font: var(--dsw-font-xs-13);
 }
 
+/* 压缩详情的边界跳转按钮：轻量次级按钮，不抢摘要正文视觉 */
+.dv-jump {
+	margin-top: 8px;
+	padding: 4px 10px;
+	border: 1px solid var(--dsw-alias-border-l2);
+	border-radius: var(--dsw-radius-sm);
+	background: transparent;
+	color: var(--dsw-alias-label-secondary);
+	font: var(--dsw-font-xs-13);
+	cursor: pointer;
+}
+
+.dv-jump:hover {
+	background: var(--dsw-alias-markdown-tag);
+	color: var(--dsw-alias-label-primary);
+}
+
 .kv span {
 	color: var(--dsw-alias-label-tertiary);
 	min-width: 72px;
