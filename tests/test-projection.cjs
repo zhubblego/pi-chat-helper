@@ -69,7 +69,7 @@ const mainFile = writeSession("main.jsonl", [
 		],
 	}),
 	msg("b1", "a2", 6000, { role: "bashExecution", command: "ls", output: "x.txt", exitCode: 0 }),
-	{ type: "compaction", id: "cp1", parentId: "b1", timestamp: H, summary: "压缩摘要", firstKeptEntryId: "u2", tokensBefore: 12345, fromHook: true, usage: { input: 100, output: 20, totalTokens: 120, cost: { total: 0.002 } }, details: { readFiles: ["/a.ts"], modifiedFiles: ["/b.ts", "/c.ts"] }, systemMessage: { role: "system", content: "hook 注入" } },
+	{ type: "compaction", id: "cp1", parentId: "b1", timestamp: H, summary: "压缩摘要", firstKeptEntryId: "u2", tokensBefore: 12345, fromHook: true, usage: { input: 100, output: 20, totalTokens: 120, cost: { total: 0.002 } } },
 	// 轮间 system 补丁（紧贴下一问前落盘，仅 1ms 之差）：应划归下一轮开头而非本轮末尾
 	msg("sysp1", "cp1", 6999, { role: "system", content: "", sections: { skills: "<skills>新技能清单</skills>" } }),
 	msg("u2", "sysp1", 7000, { role: "user", content: "第二问" }),
@@ -152,21 +152,13 @@ check(
 check("压缩事件本身仍在上下文（不打 false 标记）", q0.events.find((e) => e.kind === "compaction").inContext === undefined);
 const compEv = q0.events.find((e) => e.kind === "compaction");
 check(
-	"压缩详情携带 usage/details/systemMessage/fromHook",
-	compEv.compaction.fromHook === true &&
-		compEv.compaction.usage?.totalTokens === 120 &&
-		compEv.compaction.details?.readFiles.join(",") === "/a.ts" &&
-		compEv.compaction.details?.modifiedFiles.length === 2 &&
-		compEv.compaction.systemMessage === "hook 注入",
+	"压缩详情携带 usage/fromHook（抬头 chips 数据源）",
+	compEv.compaction.fromHook === true && compEv.compaction.usage?.totalTokens === 120 && compEv.compaction.usage?.cost?.total === 0.002,
 	JSON.stringify(compEv.compaction),
 );
 check(
-	"被摘要区间统计：首轮全部入摘要（6 条·1 轮·24 字符·5 秒，summaryChars 与摘要同长）",
-	compEv.compaction.zone?.rounds === 1 &&
-		compEv.compaction.zone?.messages === 6 &&
-		compEv.compaction.zone?.chars === 24 &&
-		compEv.compaction.zone?.spanMs === 5000 &&
-		compEv.compaction.zone?.summaryChars === 4,
+	"被摘要区间字符量：24 字符 vs 摘要 4 字（压缩比 ≈1/6）",
+	compEv.compaction.zone?.chars === 24 && compEv.compaction.zone?.summaryChars === 4,
 	JSON.stringify(compEv.compaction.zone),
 );
 check("压缩后条目不标记（含 system 补丁与聚合编辑）", q1.events.every((e) => e.inContext === undefined), JSON.stringify(q1.events.map((e) => [e.kind, e.inContext])));

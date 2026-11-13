@@ -170,36 +170,21 @@ function pushEvent(question, event, msgMeta) {
  * @returns {{meta: object, questions: object[]}}
  */
 /**
- * 被摘要区间统计：bounds 为空或区间为空返回 undefined；只统计 message 条目，
- * 轮数按 user 消息计，字符只计 text 块（与预览口径一致）。
+ * 被摘要区间字符量：bounds 为空或区间无消息返回 undefined；只计 message 条目的
+ * text 块（与预览口径一致），另带摘要长度供前端算压缩比。
  */
 function compactionZoneStats(branch, bounds, summary) {
 	if (!bounds || bounds.end <= bounds.start) return undefined;
-	let rounds = 0;
 	let messages = 0;
 	let chars = 0;
-	let firstTs;
-	let lastTs;
 	for (let i = bounds.start; i < bounds.end; i++) {
 		const z = branch[i];
 		if (!z || z.type !== "message") continue;
 		messages++;
-		if (z.message?.role === "user") rounds++;
 		chars += extractText(z.message?.content).length;
-		const t = entryTs(z);
-		if (typeof t === "number") {
-			if (firstTs === undefined) firstTs = t;
-			lastTs = t;
-		}
 	}
 	if (messages === 0) return undefined;
-	return {
-		rounds,
-		messages,
-		chars,
-		spanMs: firstTs !== undefined && lastTs !== undefined ? lastTs - firstTs : undefined,
-		summaryChars: typeof summary === "string" ? summary.length : undefined,
-	};
+	return { chars, summaryChars: typeof summary === "string" ? summary.length : undefined };
 }
 
 export function buildProjection(sessionFile) {
@@ -540,19 +525,7 @@ export function buildProjectionFrom({ header, entries, file }) {
 					tokensBefore: entry.tokensBefore,
 					fromHook: entry.fromHook === true,
 					usage: entry.usage ? cloneJson(entry.usage) : undefined,
-					systemMessage: entry.systemMessage
-						? typeof entry.systemMessage === "string"
-							? entry.systemMessage
-							: extractText(entry.systemMessage.content).trim() || undefined
-						: undefined,
-					details:
-						entry.details && (Array.isArray(entry.details.readFiles) || Array.isArray(entry.details.modifiedFiles))
-							? {
-									readFiles: (entry.details.readFiles ?? []).filter((s) => typeof s === "string"),
-									modifiedFiles: (entry.details.modifiedFiles ?? []).filter((s) => typeof s === "string"),
-								}
-							: undefined,
-					// 区间统计：本次被摘要的原文规模（轮/条/字符/时长），供详情面板展示压缩比
+					// 区间字符量（供压缩比徽标；比值在服务端算，避免 light 截断失真）
 					zone: compactionZoneStats(branch, compactionZones.get(entry.id), entry.summary),
 				},
 			});

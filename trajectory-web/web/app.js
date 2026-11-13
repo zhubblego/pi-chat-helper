@@ -1300,7 +1300,17 @@ function panelMetaNodes(view, light) {
 	if (view.compaction?.zone?.chars && view.compaction?.zone?.summaryChars) {
 		nodes.push(chipNode("压缩比", `≈1/${Math.max(1, Math.round(view.compaction.zone.chars / view.compaction.zone.summaryChars))}`));
 	}
-	if (view.compaction?.fromHook) nodes.push(chipNode("触发", "hook"));
+	if (view.compaction?.usage) {
+		const u = view.compaction.usage;
+		const bits = [
+			u.input !== undefined ? `${fmtTokens(u.input)} in` : "",
+			u.output !== undefined ? `${fmtTokens(u.output)} out` : "",
+			u.reasoning ? `${fmtTokens(u.reasoning)} 推理` : "",
+			u.cost?.total ? fmtCost(u.cost.total) : "",
+		].filter(Boolean);
+		if (bits.length) nodes.push(chipNode("压缩调用开销", bits.join(" · ")));
+	}
+	if (view.compaction) nodes.push(chipNode("触发方式", view.compaction.fromHook ? "hook 手动" : "自动（上下文超限）"));
 	if (view.tool?.isError) nodes.push(chipNode("出错", "", "err"));
 	if (light?.truncated && (!state.openFull || state.openFull.id !== view.id)) nodes.push(chipNode("加载全文中…", "", "loading"));
 	return nodes;
@@ -1389,30 +1399,6 @@ function systemBody(view) {
 	return nodes;
 }
 
-/** 压缩详情的文件清单：可折叠（<details> 展开态跨轮询保留），路径用 code 展示。 */
-function fileListNode(title, files) {
-	return h(
-		"details",
-		null,
-		h("summary", null, `${title}（${files.length}）`),
-		h("ul", { class: "nested" }, ...files.map((f) => h("li", null, h("code", { text: f })))),
-	);
-}
-
-/** 定位压缩保留区起点：展开所在轮并滚动高亮；找不到（被过滤/不在链上）返回 false。 */
-function jumpToBoundary(firstKeptEntryId) {
-	const prefix = `${firstKeptEntryId}:`;
-	for (const q of state.data?.questions ?? []) {
-		const ev = (q.events ?? []).find((e) => e.id.startsWith(prefix));
-		if (!ev) continue;
-		state.folded.delete(q.index);
-		renderMain();
-		requestAnimationFrame(() => revealEvent(ev.id));
-		return true;
-	}
-	return false;
-}
-
 function panelBodyNodes(view) {
 	switch (view.kind) {
 		case "thinking":
@@ -1428,50 +1414,11 @@ function panelBodyNodes(view) {
 			return bashBody(view);
 		case "system":
 			return systemBody(view);
-		case "compaction": {
-			const c = view.compaction ?? {};
-			const nodes = [
-				mdNode(c.summary ?? ""),
-				h("div", { class: "kv" }, h("span", { text: "压缩前 tokens" }), h("b", { text: fmtTokens(c.tokensBefore) || "?" })),
+		case "compaction":
+			return [
+				mdNode(view.compaction?.summary ?? ""),
+				h("div", { class: "kv" }, h("span", { text: "压缩前 tokens" }), h("b", { text: fmtTokens(view.compaction?.tokensBefore) || "?" })),
 			];
-			if (c.usage) {
-				const u = c.usage;
-				const bits = [
-					u.input !== undefined ? `${fmtTokens(u.input)} in` : "",
-					u.output !== undefined ? `${fmtTokens(u.output)} out` : "",
-					u.reasoning ? `${fmtTokens(u.reasoning)} 推理` : "",
-					u.cost?.total ? fmtCost(u.cost.total) : "",
-				].filter(Boolean);
-				if (bits.length) nodes.push(h("div", { class: "kv" }, h("span", { text: "压缩调用开销" }), h("b", { text: bits.join(" · ") })));
-			}
-			nodes.push(h("div", { class: "kv" }, h("span", { text: "触发方式" }), h("b", { text: c.fromHook ? "hook 手动" : "自动（上下文超限）" })));
-			if (c.zone) {
-				const ratio = c.zone.chars && c.zone.summaryChars ? `（原文 ≈1/${Math.max(1, Math.round(c.zone.chars / c.zone.summaryChars))}）` : "";
-				nodes.push(
-					h("div", { class: "kv" }, h("span", { text: "被摘要区间" }), h("b", { text: `${c.zone.rounds} 轮 · ${c.zone.messages} 条 · ${fmtBytes(c.zone.chars)} 原文${ratio}` })),
-					...(c.zone.spanMs !== undefined
-						? [h("div", { class: "kv" }, h("span", { text: "区间时长" }), h("b", { text: formatDurationMillis(c.zone.spanMs) }))]
-						: []),
-				);
-			}
-			if (c.details?.readFiles?.length) nodes.push(fileListNode("读过文件", c.details.readFiles));
-			if (c.details?.modifiedFiles?.length) nodes.push(fileListNode("改过文件", c.details.modifiedFiles));
-			if (c.systemMessage) nodes.push(h("h4", { text: "hook 注入的系统消息" }), preNode(String(c.systemMessage), "wrap"));
-			if (c.firstKeptEntryId) {
-				nodes.push(
-					h("button", {
-						class: "dv-jump",
-						type: "button",
-						text: "定位保留区起点",
-						title: "滚动到本次压缩后仍保留原文的第一条（自动展开所在轮次）",
-						onclick: () => {
-							if (!jumpToBoundary(c.firstKeptEntryId)) setSync("保留区起点行不在当前视图（可能被过滤）", "warn");
-						},
-					}),
-				);
-			}
-			return nodes;
-		}
 		case "branch":
 			return [mdNode(view.branch?.summary ?? "")];
 		case "custom":
