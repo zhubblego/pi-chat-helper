@@ -28,6 +28,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createConsoleBridge } from "./server/console-bridge.mjs";
+import { registerChatHelperCommand } from "./service-command";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(HERE, "web");
@@ -448,6 +449,10 @@ export default function (pi: ExtensionAPI) {
 		agentDir: AGENT_DIR,
 		log: (message) => process.stderr.write(`${message}\n`),
 	});
+
+	// 分离服务命令（P1）：spawn 独立进程，与本命令（/deepseek-trail 进程内模式）并存；
+	// 调测 ok 后 /deepseek-trail 退役，由 /chat-helper 成为唯一入口。
+	registerChatHelperCommand(pi);
 
 	pi.registerCommand(COMMAND_NAME, {
 		description: `轨迹观察服务（绑定本 pi 实例）：start [端口] [--codex] [--all] 启动（默认 ${DEFAULT_PORT}），stop 停止`,

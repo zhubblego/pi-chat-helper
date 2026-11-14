@@ -233,6 +233,7 @@ const MAX_CACHED_PROJECTIONS = 4;
 export function createTrajectoryServer(options) {
 	const webDir = resolve(options.webDir);
 	const log = options.log ?? (() => {});
+	const bootIso = new Date().toISOString();
 	const agentDir = resolve(options.agentDir ?? resolveAgentDir());
 	const stateDbPath = options.stateDbPath ? resolve(options.stateDbPath) : undefined;
 	const stateDbWanted = options.stateDb !== false && Boolean(options.stateDb || options.agentDir || stateDbPath);
@@ -582,6 +583,16 @@ export function createTrajectoryServer(options) {
 				return;
 			}
 
+			if (pathname === "/api/service-info") {
+				// 服务身份探针：/chat-helper start|stop 靠它识别本服务与收编外部实例（如 npm run dev）
+				sendJson(res, 200, {
+					name: "pi-chat-helper",
+				pid: process.pid,
+				startedAt: bootIso,
+					scope: options.scope ?? null,
+				});
+				return;
+			}
 			if (pathname === "/api/prefs/session") {
 				if (!stateDb?.capabilities?.ok) {
 					sendJson(res, 503, {
