@@ -711,6 +711,7 @@ async function stopServer(child) {
 					cropBridgeCalls.push(["entry", req]);
 				},
 			},
+			toolOrigins: () => ({ bridgeExact: { kind: "package", label: "桥注入" } }),
 		});
 		check("P2：带 crop 能力的桥启动", (await cropBridge.start()) === true);
 		const cropServer = await createTrajectoryServer({
@@ -749,6 +750,20 @@ async function stopServer(child) {
 			cropEntry.status === 200 && cropBridgeCalls.at(-1)?.[0] === "entry" && cropBridgeCalls.at(-1)[1].entryId === "a2" && cropBridgeCalls.at(-1)[1].cropped === true,
 			`${cropEntry.status} ${JSON.stringify(cropBridgeCalls.at(-1))}`,
 		);
+
+		// ---- P3：工具归属经桥合并＋聚焦会话 ----
+		const p3Tools = await (await fetch(`${cropApi}/tool-origins?source=pi`)).json();
+		check(
+			"P3：工具归属桥映射叠加静态扫描",
+			p3Tools.tools?.bridgeExact?.kind === "package" && p3Tools.tools?.bridgeExact?.label === "桥注入" && typeof p3Tools.tools?.bash === "object",
+			JSON.stringify(Object.keys(p3Tools.tools ?? {}).slice(0, 8)),
+		);
+		const p3Sessions = await (await fetch(`${cropApi}/sessions?source=pi`)).json();
+		check(
+			"P3：聚焦会话＝最新心跳控制台所在会话，current 优先聚焦",
+			p3Sessions.focusSessionId === "crop-1" && p3Sessions.current === "crop-1",
+			JSON.stringify({ focusSessionId: p3Sessions.focusSessionId, current: p3Sessions.current }),
+		);
 		cropBridgeError = "轮次 5 不存在";
 		const cropErr = await fetch(`${cropApi}/context-edit`, {
 			method: "POST",
@@ -758,6 +773,18 @@ async function stopServer(child) {
 		check("P2：桥回调错误透传 409", cropErr.status === 409 && (await cropErr.json()).error === "轮次 5 不存在", String(cropErr.status));
 		cropBridgeError = null;
 		await cropBridge.close();
+		const p3ToolsOffline = await (await fetch(`${cropApi}/tool-origins?source=pi`)).json();
+		check(
+			"P3：桥离线后工具归属回落扫描",
+			p3ToolsOffline.tools?.bridgeExact === undefined && typeof p3ToolsOffline.tools?.bash === "object",
+			JSON.stringify(Object.keys(p3ToolsOffline.tools ?? {}).slice(0, 8)),
+		);
+		const p3SessionsOffline = await (await fetch(`${cropApi}/sessions?source=pi`)).json();
+		check(
+			"P3：桥离线后聚焦回落",
+			p3SessionsOffline.focusSessionId === null,
+			JSON.stringify({ focusSessionId: p3SessionsOffline.focusSessionId, current: p3SessionsOffline.current }),
+		);
 		const cropOffline = await fetch(`${cropApi}/context-edit`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },

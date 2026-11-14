@@ -24,6 +24,8 @@ export interface ConsoleBridgeOptions {
 	env?: Record<string, string | undefined>;
 	/** 可选：裁剪回调（分离服务经 /crop 调用；声明后注册文件带 crop 能力）。 */
 	cropOps?: ConsoleBridgeCropOps;
+	/** 可选：工具归属精确映射（分离服务经 GET /tool-origins 拉取；声明后带 tool-origins 能力）。 */
+	toolOrigins?: () => Record<string, { kind: string; label: string }>;
 	/** 测试注入；默认 5000ms。 */
 	heartbeatMs?: number;
 }

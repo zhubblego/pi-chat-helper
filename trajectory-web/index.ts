@@ -379,6 +379,8 @@ export default function (pi: ExtensionAPI) {
 			onContextEdit: hideRoundOp,
 			onCropEntry: cropEntryOp,
 		},
+		// 工具归属精确映射：分离服务经 GET /tool-origins 拉取活 pi 的内存注册表（tool-origins 能力）
+		toolOrigins: () => toolOriginsFromPi(pi),
 	});
 
 	// 分离服务命令（P1）：spawn 独立进程，与本命令（/deepseek-trail 进程内模式）并存；

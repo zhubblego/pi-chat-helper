@@ -304,15 +304,43 @@ export function createTrajectoryServer(options) {
 		return scanCache;
 	}
 
-	function getToolOrigins() {
-		if (!originsProvider) return getScanOrigins();
-		let exact = {};
+	// 分离模式：工具归属精确映射经最新心跳的 tool-origins 能力桥拉取（按 pid 缓存 60s；
+	// 桥不可达/失败时回落扫描结果，有旧缓存先用旧缓存）
+	const bridgeOriginCaches = new Map();
+	async function getBridgeToolOrigins() {
+		if (originsProvider) return originsProvider();
+		const record = readConsoles({ consolesDir }).find((r) => Array.isArray(r.capabilities) && r.capabilities.includes("tool-origins"));
+		if (!record) return null;
+		const cached = bridgeOriginCaches.get(record.pid);
+		if (cached && Date.now() - cached.at < 60_000) return cached.tools;
 		try {
-			exact = originsProvider() ?? {};
+			const res = await fetch(`http://127.0.0.1:${record.port}/tool-origins`, {
+				headers: { authorization: `Bearer ${record.token}` },
+			});
+			if (res.ok) {
+				const data = await res.json().catch(() => null);
+				if (data && typeof data === "object" && data.tools && typeof data.tools === "object") {
+					bridgeOriginCaches.set(record.pid, { at: Date.now(), tools: data.tools });
+					return data.tools;
+				}
+			}
+		} catch {
+			/* 桥不可达：回落 */
+		}
+		return cached?.tools ?? null;
+	}
+
+	/** pi 源工具归属：进程内精确映射（模式 A）或桥拉取（分离模式）叠加静态扫描；纯扫描时保留 scan 标识。 */
+	async function getPiToolOrigins() {
+		const scan = getScanOrigins();
+		let exact = null;
+		try {
+			exact = await getBridgeToolOrigins();
 		} catch (err) {
 			log(`工具归属精确映射读取失败，改用扫描结果：${err.message}`);
 		}
-		return { generatedAt: new Date().toISOString(), source: "pi", tools: { ...getScanOrigins().tools, ...exact } };
+		if (!exact || Object.keys(exact).length === 0) return scan;
+		return { generatedAt: new Date().toISOString(), source: "pi", tools: { ...scan.tools, ...exact } };
 	}
 
 	/** 投影缓存 LRU：file -> { id, etag, full, light } */
@@ -909,7 +937,7 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 200, { generatedAt: new Date().toISOString(), source: "codex", tools });
 					return;
 				}
-				sendJson(res, 200, getToolOrigins());
+				sendJson(res, 200, await getPiToolOrigins());
 				return;
 			}
 
@@ -927,9 +955,13 @@ export function createTrajectoryServer(options) {
 				return;
 			}
 			const sessions = readSessions(src.id);
+				// 聚焦会话：最新心跳的活控制台所在会话（分离模式的「当前在做什么」信号；pi 源独有）
+				const focusSessionId = src.id === "pi" ? (readConsoles({ consolesDir })[0]?.sessionId ?? null) : null;
+				const focusListed = focusSessionId && sessions.some((s) => s.id === focusSessionId) ? focusSessionId : null;
 				sendJson(res, 200, {
 				scope,
-				current: src.id === "codex" ? sessions[0]?.id ?? null : defaultSessionId() ?? sessions[0]?.id ?? null,
+				current: src.id === "codex" ? sessions[0]?.id ?? null : (focusListed ?? defaultSessionId() ?? sessions[0]?.id ?? null),
+				focusSessionId: focusListed,
 					sessions: sessions.map((s) => ({
 						id: s.id,
 						file: s.file,

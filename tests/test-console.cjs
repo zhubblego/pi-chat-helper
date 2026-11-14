@@ -213,7 +213,40 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		const recs = registry.readConsoles({ consolesDir });
 		const withCap = recs.find((r) => Array.isArray(r.capabilities) && r.capabilities.includes("crop"));
 		check("registry 读到 crop 能力注册", Boolean(withCap) && withCap.port === cropBridge.port);
+
+		// ---- GET /tool-origins（P3）：能力注册＋鉴权＋只读 ----
+		const toolNoCap = await fetch(`${cropBase}/tool-origins`, { headers: { authorization: `Bearer ${cropReg.token}` } });
+		check("无 toolOrigins 的桥 /tool-origins 404", toolNoCap.status === 404, String(toolNoCap.status));
 		await cropBridge.close();
+		const toolBridge = createConsoleBridge({
+			pi,
+			getCtx: () => ctx,
+			agentDir,
+			heartbeatMs: 20,
+			toolOrigins: () => ({
+				bash: { kind: "builtin", label: "内置" },
+				"mcp__srv__tool": { kind: "mcp", label: "MCP: srv" },
+			}),
+		});
+		const toolStarted = await toolBridge.start();
+		check("带 toolOrigins 的桥启动成功", toolStarted === true);
+		const toolReg = JSON.parse(fs.readFileSync(toolBridge.registrationPath, "utf8"));
+		check("注册文件声明 tool-origins 能力", Array.isArray(toolReg.capabilities) && toolReg.capabilities.join() === "tool-origins", JSON.stringify(toolReg.capabilities));
+		const toolBase = `http://127.0.0.1:${toolBridge.port}`;
+		const toolOk = await fetch(`${toolBase}/tool-origins`, { headers: { authorization: `Bearer ${toolReg.token}` } });
+		const toolBody = await toolOk.json();
+		check(
+			"/tool-origins 返回精确映射",
+			toolOk.status === 200 && toolBody.tools?.bash?.kind === "builtin" && toolBody.tools?.["mcp__srv__tool"]?.label === "MCP: srv",
+			JSON.stringify(toolBody),
+		);
+		const toolNoAuth = await fetch(`${toolBase}/tool-origins`);
+		check("/tool-origins 缺 token 401", toolNoAuth.status === 401, String(toolNoAuth.status));
+		const toolPost = await fetch(`${toolBase}/tool-origins`, { method: "POST", headers: { authorization: `Bearer ${toolReg.token}` } });
+		check("/tool-origins POST 405", toolPost.status === 405, String(toolPost.status));
+		const toolWithOrigin = await fetch(`${toolBase}/tool-origins`, { headers: { authorization: `Bearer ${toolReg.token}`, origin: "http://127.0.0.1" } });
+		check("/tool-origins 带 Origin 403", toolWithOrigin.status === 403, String(toolWithOrigin.status));
+		await toolBridge.close();
 		const empty = await post({ sessionFile: sessionA, prompt: "   " });
 		check("空 prompt 400", empty.res.status === 400 && empty.json?.code === "prompt_empty", empty.text);
 		const tooLong = await post({ sessionFile: sessionA, prompt: "x".repeat(32_001) });

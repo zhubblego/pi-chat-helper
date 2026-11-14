@@ -167,6 +167,7 @@ function cwdOf(ctx) {
  *     onContextEdit: (req: { sessionFile: string, qIndex: number, hidden: boolean }) => Promise<void>,
  *     onCropEntry: (req: { sessionFile: string, entryId: string, cropped: boolean }) => Promise<void>,
  *   },
+ *   toolOrigins?: () => Record<string, { kind: string, label: string }>,
  *   heartbeatMs?: number,
  * }} options
  */
@@ -207,7 +208,12 @@ export function createConsoleBridge(options) {
 			startedAt: current.startedAt,
 			heartbeatAt: new Date().toISOString(),
 			// 可选能力声明（附加字段，协议号不变：旧服务读不到能力但不拒绝注册）
-			...(options.cropOps ? { capabilities: ["crop"] } : {}),
+			...(() => {
+				const caps = [];
+				if (options.cropOps) caps.push("crop");
+				if (options.toolOrigins) caps.push("tool-origins");
+				return caps.length ? { capabilities: caps } : {};
+			})(),
 		};
 		try {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -393,8 +399,26 @@ export function createConsoleBridge(options) {
 		return sendJson(res, 200, { ok: true, op, entryId, cropped });
 	}
 
+	/** 工具归属精确映射（分离服务经 GET /tool-origins 拉取，与 /forward 同鉴权）。 */
+	async function handleToolOrigins(req, res) {
+		if (req.method !== "GET") {
+			res.setHeader("allow", "GET");
+			return sendJson(res, 405, { error: "只接受 GET", code: "method_not_allowed" });
+		}
+		if (!isLoopbackRequest(req)) return sendJson(res, 403, { error: "只允许回环连接", code: "forbidden" });
+		if (req.headers.origin !== undefined) return sendJson(res, 403, { error: "不接受浏览器 Origin", code: "forbidden" });
+		if (!authOk(req.headers.authorization)) return sendJson(res, 401, { error: "token 无效", code: "unauthorized" });
+		if (typeof options.toolOrigins !== "function") return sendJson(res, 404, { error: "本控制台不支持工具归属", code: "not_found" });
+		try {
+			return sendJson(res, 200, { tools: options.toolOrigins() ?? {} });
+		} catch (err) {
+			return sendJson(res, 500, { error: err.message, code: "bridge_error" });
+		}
+	}
+
 	async function handleRequest(req, res) {
 		const pathname = (req.url ?? "/").split("?", 1)[0] || "/";
+		if (pathname === "/tool-origins") return handleToolOrigins(req, res);
 		if (pathname !== "/forward" && pathname !== "/crop") return sendJson(res, 404, { error: "未知接口", code: "not_found" });
 		if (req.method !== "POST") {
 			res.setHeader("allow", "POST");

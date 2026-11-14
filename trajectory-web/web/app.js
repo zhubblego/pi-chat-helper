@@ -67,6 +67,7 @@ const state = {
 	sourceMenuOpen: false,
 	workspace: "trace",
 	selectedId: null,
+	focusSessionId: null,
 	data: null,
 	etag: null,
 	filters: presetFilters("all"),
@@ -486,9 +487,10 @@ function groupSet() {
 function sessionItem(session) {
 	const title = session.name || session.firstMessage || "(空会话)";
 	const sub = [`#${String(session.id).slice(0, 8)}`, fmtBytes(session.size)].filter(Boolean).join(" · ");
-	const consoleInfo = state.consoles.get(`${state.source}:${session.id}`);
+		const consoleInfo = state.consoles.get(`${state.source}:${session.id}`);
 	const consoleState = consoleInfo?.state;
 	const consoleLabel = consoleStatusLabel(consoleState);
+	const focused = state.source === "pi" && session.id === state.focusSessionId;
 	return h(
 		"button",
 		{ class: `session-item${session.id === state.selectedId ? " active" : ""}`, dataset: { id: session.id }, title: session.file ?? "" },
@@ -504,6 +506,7 @@ function sessionItem(session) {
 						title: `${consoleLabel}${consoleInfo.pid ? `（PID ${consoleInfo.pid}）` : ""}`,
 					})
 				: null,
+			focused ? h("span", { class: "focus-badge", text: "当前", title: "最新心跳控制台所在会话" }) : null,
 			h("span", { class: "session-name", text: title }),
 		),
 		h("span", { class: "session-time", text: fmtRelative(session.modified) }),
@@ -2240,6 +2243,10 @@ async function pollSessions(force = false) {
 			return;
 		}
 		state.scope = j.scope;
+		// 聚焦会话（最新心跳控制台所在）：变化时重绘列表更新「当前」徽标
+		const prevFocus = state.focusSessionId;
+		state.focusSessionId = j.focusSessionId ?? null;
+		if (state.focusSessionId !== prevFocus) renderSessions();
 		const key = JSON.stringify(j.sessions);
 		if (key !== state.sessionListKey) {
 			state.sessionListKey = key;
