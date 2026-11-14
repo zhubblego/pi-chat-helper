@@ -6,6 +6,13 @@ export const CONSOLE_PROMPT_MAX_CHARS: 32_000;
 export const CONSOLE_HEARTBEAT_MS: 5_000;
 export const CONSOLE_HEARTBEAT_TTL_MS: 15_000;
 
+export interface ConsoleBridgeCropOps {
+	/** 整轮裁剪：隐藏/恢复一轮的模型上下文（custom 条目落盘＋context 过滤）。 */
+	onContextEdit: (req: { sessionFile: string; qIndex: number; hidden: boolean }) => Promise<void>;
+	/** 单条裁剪：把一条 entry 从模型上下文剪掉/恢复。 */
+	onCropEntry: (req: { sessionFile: string; entryId: string; cropped: boolean }) => Promise<void>;
+}
+
 export interface ConsoleBridgeOptions {
 	/** 扩展 API；桥只使用 sendUserMessage。 */
 	pi: Pick<ExtensionAPI, "sendUserMessage">;
@@ -15,6 +22,8 @@ export interface ConsoleBridgeOptions {
 	agentDir: string;
 	log?: (message: string) => void;
 	env?: Record<string, string | undefined>;
+	/** 可选：裁剪回调（分离服务经 /crop 调用；声明后注册文件带 crop 能力）。 */
+	cropOps?: ConsoleBridgeCropOps;
 	/** 测试注入；默认 5000ms。 */
 	heartbeatMs?: number;
 }

@@ -163,6 +163,10 @@ function cwdOf(ctx) {
  *   agentDir: string,
  *   log?: (message: string) => void,
  *   env?: Record<string, string | undefined>,
+ *   cropOps?: {
+ *     onContextEdit: (req: { sessionFile: string, qIndex: number, hidden: boolean }) => Promise<void>,
+ *     onCropEntry: (req: { sessionFile: string, entryId: string, cropped: boolean }) => Promise<void>,
+ *   },
  *   heartbeatMs?: number,
  * }} options
  */
@@ -202,6 +206,8 @@ export function createConsoleBridge(options) {
 			interactive: true,
 			startedAt: current.startedAt,
 			heartbeatAt: new Date().toISOString(),
+			// 可选能力声明（附加字段，协议号不变：旧服务读不到能力但不拒绝注册）
+			...(options.cropOps ? { capabilities: ["crop"] } : {}),
 		};
 		try {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -354,9 +360,42 @@ export function createConsoleBridge(options) {
 		}
 	}
 
+	/** 裁剪回调：与 /forward 同鉴权；只接受本控制台当前会话，op 错误语义与进程内 hooks 一致。 */
+	async function handleCrop(res, payload) {
+		if (!options.cropOps) return sendJson(res, 404, { error: "本控制台不支持裁剪", code: "not_found" });
+		if (!current) return sendJson(res, 503, { error: "控制台桥未就绪", code: "bridge_unavailable" });
+		if (!sameSessionFile(payload.sessionFile, current.sessionFile)) {
+			return sendJson(res, 409, { error: "控制台已切换到其他会话", code: "session_mismatch" });
+		}
+		const op = payload.op;
+		if (op !== "round" && op !== "entry") return sendJson(res, 400, { error: "op 需为 round 或 entry", code: "bad_op" });
+		if (op === "round") {
+			const qIndex = Number(payload.qIndex);
+			if (!Number.isInteger(qIndex) || qIndex < 0) {
+				return sendJson(res, 400, { error: "qIndex 需为非负整数（轮次序号）", code: "bad_request" });
+			}
+			const hidden = payload.hidden === true;
+			try {
+				await options.cropOps.onContextEdit({ sessionFile: current.sessionFile, qIndex, hidden });
+			} catch (err) {
+				return sendJson(res, 409, { error: err.message, code: "crop_error" });
+			}
+			return sendJson(res, 200, { ok: true, op, qIndex, hidden });
+		}
+		const entryId = typeof payload.entryId === "string" ? payload.entryId : "";
+		if (!entryId) return sendJson(res, 400, { error: "缺少 entryId", code: "bad_request" });
+		const cropped = payload.cropped === true;
+		try {
+			await options.cropOps.onCropEntry({ sessionFile: current.sessionFile, entryId, cropped });
+		} catch (err) {
+			return sendJson(res, 409, { error: err.message, code: "crop_error" });
+		}
+		return sendJson(res, 200, { ok: true, op, entryId, cropped });
+	}
+
 	async function handleRequest(req, res) {
 		const pathname = (req.url ?? "/").split("?", 1)[0] || "/";
-		if (pathname !== "/forward") return sendJson(res, 404, { error: "未知接口", code: "not_found" });
+		if (pathname !== "/forward" && pathname !== "/crop") return sendJson(res, 404, { error: "未知接口", code: "not_found" });
 		if (req.method !== "POST") {
 			res.setHeader("allow", "POST");
 			return sendJson(res, 405, { error: "只接受 POST", code: "method_not_allowed" });
@@ -386,6 +425,7 @@ export function createConsoleBridge(options) {
 		}
 		const sessionFile = typeof payload.sessionFile === "string" ? payload.sessionFile : "";
 		if (!sessionFile) return sendJson(res, 400, { error: "缺少 sessionFile", code: "bad_request" });
+		if (pathname === "/crop") return handleCrop(res, payload);
 		const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
 		if (!prompt) return sendJson(res, 400, { error: "prompt 不能为空", code: "prompt_empty" });
 		if (prompt.length > CONSOLE_PROMPT_MAX_CHARS) {

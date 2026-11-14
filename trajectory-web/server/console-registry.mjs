@@ -36,6 +36,9 @@ function normalizeRegistration(raw) {
 	if (!sessionId || !sessionFile || !token || !heartbeatAt) return null;
 	const heartbeatMs = Date.parse(heartbeatAt);
 	if (!Number.isFinite(heartbeatMs)) return null;
+	// 附加能力声明（可选；协议号不变，旧桥不带该字段）
+	const known = new Set(["crop", "tool-origins"]);
+	const capabilities = Array.isArray(raw.capabilities) ? [...new Set(raw.capabilities.filter((c) => typeof c === "string" && known.has(c)))] : [];
 	return {
 		protocol: CONSOLE_BRIDGE_PROTOCOL,
 		pid: raw.pid,
@@ -49,6 +52,7 @@ function normalizeRegistration(raw) {
 		startedAt: stringField(raw.startedAt),
 		heartbeatAt,
 		heartbeatMs,
+		capabilities,
 	};
 }
 

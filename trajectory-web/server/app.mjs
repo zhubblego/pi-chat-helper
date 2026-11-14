@@ -250,6 +250,31 @@ export function createTrajectoryServer(options) {
 			});
 	}
 	const consolesDir = resolve(options.consolesDir ?? consolesDirFor(agentDir));
+
+	/** 分离模式裁剪通道：进程内 hooks 缺席时，sessionFile 命中的活控制台声明了 crop 能力即走桥。 */
+	function bridgeCropRecord(sessionFile) {
+		if (typeof options.onContextEdit === "function" && typeof options.onCropEntry === "function") return null;
+		const matched = matchConsole(readConsoles({ consolesDir }), sessionFile);
+		if (!matched || matched.error || !matched.record) return null;
+		return Array.isArray(matched.record.capabilities) && matched.record.capabilities.includes("crop") ? matched.record : null;
+	}
+
+	/** 调桥的 /crop；错误统一抛 Error（message 进 409 响应），成功返回桥的 JSON。 */
+	async function callBridgeCrop(record, payload) {
+		let res;
+		try {
+			res = await fetch(`http://127.0.0.1:${record.port}/crop`, {
+				method: "POST",
+				headers: { authorization: `Bearer ${record.token}`, "content-type": "application/json" },
+				body: JSON.stringify(payload),
+			});
+		} catch (err) {
+			throw new Error(`控制台桥不可达：${err.message}`);
+		}
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `控制台桥 HTTP ${res.status}`);
+		return data;
+	}
 	const sessionsRoot = options.sessionsRoot ? resolve(options.sessionsRoot) : DEFAULT_SESSIONS_ROOT;
 	const codexRoot = options.codexRoot ? resolve(options.codexRoot) : DEFAULT_CODEX_ROOT;
 	const liveWindowMs = options.liveWindowMs ?? LIVE_WINDOW_MS;
@@ -948,20 +973,25 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 200, { changed: false, etag: entry.etag });
 					return;
 				}
+				// 分离模式裁剪通道：本会话命中的活控制台桥（无则回落进程内 hooks 语义）
+				const bridgeRec = bridgeCropRecord(session.file);
 				sendJson(res, 200, {
 					changed: true,
-					// 是否可写上下文（模式 A 注入了 onContextEdit）；扩展当前会话的隐藏轮（轮首 user entry id），
+					// 可写上下文：模式 A 进程内注入 onContextEdit，或分离模式命中声明 crop 能力的控制台桥；
+					// 隐藏轮（轮首 user entry id）优先进程内存态，否则从投影裁剪状态恢复（custom 条目，pi 落盘），
 					// 前端用事件 id 前缀对齐轮次，刷新后剪刀状态自动恢复
-					contextEdit: typeof options.onContextEdit === "function",
+					contextEdit: typeof options.onContextEdit === "function" || bridgeRec !== null,
 					hiddenUserIds: (() => {
 						const state = typeof options.getContextHidden === "function" ? options.getContextHidden() : null;
-						return state && state.sessionFile === session.file ? state.ids : [];
+						if (state && state.sessionFile === session.file) return state.ids;
+						return entry.full.meta?.cropState?.hiddenUserIds ?? [];
 					})(),
 					// 单条裁剪：当前会话被裁剪的 entry id（前端用事件 id 前缀对齐条目）
-					cropEdit: typeof options.onCropEntry === "function",
+					cropEdit: typeof options.onCropEntry === "function" || bridgeRec !== null,
 					croppedEntryIds: (() => {
 						const state = typeof options.getCropState === "function" ? options.getCropState() : null;
-						return state && state.sessionFile === session.file ? state.ids : [];
+						if (state && state.sessionFile === session.file) return state.ids;
+						return entry.full.meta?.cropState?.croppedEntryIds ?? [];
 					})(),
 					etag: entry.etag,
 					sessionId: session.id,
@@ -1072,13 +1102,9 @@ export function createTrajectoryServer(options) {
 			}
 
 			if (pathname === "/api/context-edit") {
-				// 隐藏/解除一轮的模型上下文：仅扩展注入 onContextEdit（模式 A）时可写，
-				// 独立服务（模式 B）改文件不会被运行中的 pi 感知，一律 501 只读。
+				// 隐藏/解除一轮的模型上下文：模式 A 走进程内 onContextEdit；分离服务经
+				// console-bridge 的 /crop 回调写回活控制台（改文件不会被运行中的 pi 感知，禁止直写）。
 				// 实现由扩展负责：custom 条目持久化 + context 事件过滤 messages（见 index.ts）
-				if (typeof options.onContextEdit !== "function") {
-					sendJson(res, 501, { error: "本服务未接入上下文编辑（独立模式只读）" });
-					return;
-				}
 				const body = await readBody(req);
 				let payload;
 				try {
@@ -1115,8 +1141,14 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 400, { error: `轮次 ${qIndex} 不存在` });
 					return;
 				}
+				const bridgeRec = typeof options.onContextEdit === "function" ? null : bridgeCropRecord(session.file);
+				if (typeof options.onContextEdit !== "function" && !bridgeRec) {
+					sendJson(res, 501, { error: "本服务未接入上下文编辑（无进程内扩展，且无在线控制台桥）" });
+					return;
+				}
 				try {
-					await options.onContextEdit({ sessionFile: session.file, qIndex, hidden });
+					if (bridgeRec) await callBridgeCrop(bridgeRec, { op: "round", sessionFile: session.file, qIndex, hidden });
+					else await options.onContextEdit({ sessionFile: session.file, qIndex, hidden });
 				} catch (err) {
 					sendJson(res, 409, { error: err.message });
 					return;
@@ -1128,11 +1160,8 @@ export function createTrajectoryServer(options) {
 			}
 
 			if (pathname === "/api/crop-entry") {
-				// 单条裁剪：把一条事件（entry）从模型上下文剪掉；仅扩展注入 onCropEntry 时可写
-				if (typeof options.onCropEntry !== "function") {
-					sendJson(res, 501, { error: "本服务未接入裁剪（独立模式只读）" });
-					return;
-				}
+				// 单条裁剪：把一条事件（entry）从模型上下文剪掉；模式 A 走进程内 onCropEntry，
+				// 分离服务经控制台桥 /crop 回调（同上）
 				const body = await readBody(req);
 				let payload;
 				try {
@@ -1170,8 +1199,14 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 400, { error: `条目 ${entryId} 不在该会话的活动分支上` });
 					return;
 				}
+				const bridgeRec = typeof options.onCropEntry === "function" ? null : bridgeCropRecord(session.file);
+				if (typeof options.onCropEntry !== "function" && !bridgeRec) {
+					sendJson(res, 501, { error: "本服务未接入裁剪（无进程内扩展，且无在线控制台桥）" });
+					return;
+				}
 				try {
-					await options.onCropEntry({ sessionFile: session.file, entryId, cropped });
+					if (bridgeRec) await callBridgeCrop(bridgeRec, { op: "entry", sessionFile: session.file, entryId, cropped });
+					else await options.onCropEntry({ sessionFile: session.file, entryId, cropped });
 				} catch (err) {
 					sendJson(res, 409, { error: err.message });
 					return;

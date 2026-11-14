@@ -29,6 +29,29 @@ import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createConsoleBridge } from "./server/console-bridge.mjs";
 import { registerChatHelperCommand } from "./service-command";
+// 裁剪纯函数单一实现（与服务端共用）：这里 re-export 维持对外 API 不变。
+// 声明文件 server/crop-state.d.mts（tsconfig files 已登记），供本文件的类型化导入。。
+import {
+	CROPPED_CUSTOM_TYPE,
+	HIDDEN_CUSTOM_TYPE,
+	croppedIdsFromEntries,
+	filterCroppedMessages,
+	filterHiddenMessages,
+	fingerprintOfContent,
+	hiddenIdsFromEntries,
+	userEntryIdOfQIndex,
+} from "./server/crop-state.mjs";
+
+export {
+	CROPPED_CUSTOM_TYPE,
+	HIDDEN_CUSTOM_TYPE,
+	croppedIdsFromEntries,
+	filterCroppedMessages,
+	filterHiddenMessages,
+	fingerprintOfContent,
+	hiddenIdsFromEntries,
+	userEntryIdOfQIndex,
+} from "./server/crop-state.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = join(HERE, "web");
@@ -98,12 +121,6 @@ interface ServerHandle {
 // 模型上下文裁剪（轨迹页剪刀联动）：custom 条目 / context_edit 持久化 + context 事件过滤
 // ---------------------------------------------------------------------------
 
-/** 整轮裁剪状态的 custom 条目类型（不进 LLM 上下文，pi 负责落盘；最新一条生效）。 */
-const HIDDEN_CUSTOM_TYPE = "pi-chat-helper.trajectory-hidden";
-
-/** 单条裁剪状态的 custom 条目类型（整轮裁剪走 context_edit 通道，单条走这里）。 */
-const CROPPED_CUSTOM_TYPE = "pi-chat-helper.trajectory-cropped";
-
 /** 会话条目的最小结构（划轮/恢复/指纹计算只用这几个字段，测试可直接造对象）。 */
 export interface EntryLike {
 	type: string;
@@ -113,104 +130,7 @@ export interface EntryLike {
 	data?: { hidden?: string[]; cropped?: string[] };
 }
 
-/** 轮首 user 内容指纹：string 原样，块数组取 text 块拼接（与 context 事件 messages 对齐）。 */
-export function fingerprintOfContent(content: unknown): string {
-	if (typeof content === "string") return content;
-	if (Array.isArray(content))
-		return content
-			.map((b) => (b && typeof b === "object" && typeof (b as { text?: unknown }).text === "string" ? (b as { text: string }).text : ""))
-			.join("");
-	return "";
-}
-
-/** 划轮：第 qIndex 轮（0 起）的轮首 user entry id；不存在返回 null（与投影层按 user 切轮一致）。 */
-export function userEntryIdOfQIndex(entries: EntryLike[], qIndex: number): string | null {
-	let n = -1;
-	for (const e of entries) {
-		if (e.type === "message" && e.message?.role === "user") {
-			n++;
-			if (n === qIndex) return e.id ?? null;
-		}
-	}
-	return null;
-}
-
-/** 从会话条目恢复整轮裁剪：取最新一条 trajectory-hidden custom 的 hidden 列表。 */
-export function hiddenIdsFromEntries(entries: EntryLike[]): string[] {
-	let ids: string[] | null = null;
-	for (const e of entries) {
-		if (e.type === "custom" && e.customType === HIDDEN_CUSTOM_TYPE && Array.isArray(e.data?.hidden)) {
-			ids = e.data.hidden.filter((x): x is string => typeof x === "string");
-		}
-	}
-	return ids ?? [];
-}
-
-/** 从会话条目恢复单条裁剪：取最新一条 trajectory-cropped custom 的 cropped 列表。 */
-export function croppedIdsFromEntries(entries: EntryLike[]): string[] {
-	let ids: string[] | null = null;
-	for (const e of entries) {
-		if (e.type === "custom" && e.customType === CROPPED_CUSTOM_TYPE && Array.isArray(e.data?.cropped)) {
-			ids = e.data.cropped.filter((x): x is string => typeof x === "string");
-		}
-	}
-	return ids ?? [];
-}
-
-/**
- * 过滤发给模型的 messages：轮首 user 指纹命中隐藏集 → 剔除整轮对话消息。
- * 只剔 user/assistant/toolResult/custom（保证 toolCall 配对自洽）；system 补丁、
- * 压缩/分支摘要等提示词状态一律保留（与轮归属无关）。无命中返回 null（零改动）。
- * 按内容指纹对齐而非引用：context 事件的 messages 由投影重建，引用不稳定。
- */
-export function filterHiddenMessages<T extends { role: string; content?: unknown }>(messages: T[], hiddenFingerprints: Set<string>): T[] | null {
-	if (!hiddenFingerprints.size) return null;
-	const droppable = new Set(["user", "assistant", "toolResult", "custom"]);
-	const out: T[] = [];
-	let dropping = false;
-	for (const m of messages) {
-		if (m.role === "user") dropping = hiddenFingerprints.has(fingerprintOfContent(m.content));
-		if (dropping && droppable.has(m.role)) continue;
-		out.push(m);
-	}
-	return out.length === messages.length ? null : out;
-}
-
-/** 被裁剪的 toolResult 用这句占位：消息壳与 toolCallId 必须保留，否则 toolCall 变孤儿。 */
-const CROPPED_PLACEHOLDER = "（该条已被裁剪）";
-
-/**
- * 过滤发给模型的 messages：命中单条裁剪集的内容不再发给模型，且不破坏工具调用配对：
- * - user / custom：整条剔除
- * - assistant：剔掉 text/thinking 块，保留 toolCall 块（它的 toolResult 还在）；无块剩则整条剔除
- * - toolResult：保留消息壳与 toolCallId，content 换成占位文本（toolCall 必须有对应 result）
- * 无命中返回 null（零改动）。同样按内容指纹对齐（messages 由投影重建，引用不稳定）。
- */
-export function filterCroppedMessages<T extends { role: string; content?: unknown }>(messages: T[], croppedFingerprints: Set<string>): T[] | null {
-	if (!croppedFingerprints.size) return null;
-	const out: T[] = [];
-	let changed = false;
-	for (const m of messages) {
-		if (!croppedFingerprints.has(fingerprintOfContent(m.content))) {
-			out.push(m);
-			continue;
-		}
-		changed = true;
-		if (m.role === "assistant" && Array.isArray(m.content)) {
-			// 只保留 toolCall 块（配对需要），文本/思维块全部剪掉
-			const kept = (m.content as unknown[]).filter((b) => !!b && typeof b === "object" && (b as { type?: unknown }).type === "toolCall");
-			if (kept.length === 0) continue; // 无工具调用：整条剔除
-			out.push({ ...m, content: kept });
-			continue;
-		}
-		if (m.role === "toolResult") {
-			out.push({ ...m, content: [{ type: "text", text: CROPPED_PLACEHOLDER }] });
-			continue;
-		}
-		// user / custom / 其它角色：整条剔除
-	}
-	return changed ? out : null;
-}
+// 轮定位/指纹/状态恢复/上下文过滤的实现已抽到 server/crop-state.mjs（服务端经 bridge 共用同一套语义）
 
 interface ToolOriginEntry {
 	kind: "builtin" | "mcp" | "package";
@@ -353,6 +273,38 @@ async function startInProcess(
 	}
 }
 
+/** 隐藏轮回调实现：经 slot().runtime 动态取最新会话的 ctx（服务跨 runtime 存活，闭包里的 ctx 会失效）。
+ * 实现是 custom 条目持久化（pi 落盘，重启可恢复）+ context 事件过滤（下次提问生效）。 */
+async function hideRoundOp({ sessionFile: file, qIndex, hidden }: { sessionFile: string; qIndex: number; hidden: boolean }): Promise<void> {
+	const rt = slot().runtime;
+	if (!rt) throw new Error("扩展 runtime 未就绪");
+	const current = rt.ctx.sessionManager.getSessionFile();
+	if (!current || resolvePath(current) !== resolvePath(file)) throw new Error("只能编辑当前 pi 会话（其它会话只读）");
+	// SAFETY: getBranch() 返回真实会话条目，字段是 EntryLike 的运行时超集（type/id/message 同名同义）。
+	const userId = userEntryIdOfQIndex(rt.ctx.sessionManager.getBranch() as unknown as EntryLike[], qIndex);
+	if (!userId) throw new Error(`轮次 ${qIndex} 不存在（或轮首条目缺 id）`);
+	const s = slot();
+	if (hidden) s.hiddenUserIds.add(userId);
+	else s.hiddenUserIds.delete(userId);
+	syncFingerprints(s, rt.ctx);
+	rt.pi.appendEntry(HIDDEN_CUSTOM_TYPE, { hidden: [...s.hiddenUserIds] });
+}
+
+/** 单条裁剪回调实现：与整轮裁剪同一套校验（只能改当前 pi 会话），状态存自己的 custom 条目。 */
+async function cropEntryOp({ sessionFile: file, entryId, cropped }: { sessionFile: string; entryId: string; cropped: boolean }): Promise<void> {
+	const rt = slot().runtime;
+	if (!rt) throw new Error("扩展 runtime 未就绪");
+	const current = rt.ctx.sessionManager.getSessionFile();
+	if (!current || resolvePath(current) !== resolvePath(file)) throw new Error("只能裁剪当前 pi 会话（其它会话只读）");
+	// 只能裁当前分支上的条目（getEntry 对不存在/不在分支上的 id 返回 undefined）
+	if (!rt.ctx.sessionManager.getEntry(entryId)) throw new Error(`条目 ${entryId} 不存在（可能已切分支）`);
+	const s = slot();
+	if (cropped) s.croppedEntryIds.add(entryId);
+	else s.croppedEntryIds.delete(entryId);
+	syncFingerprints(s, rt.ctx);
+	rt.pi.appendEntry(CROPPED_CUSTOM_TYPE, { cropped: [...s.croppedEntryIds] });
+}
+
 async function runStart(rawArgs: string[], ctx: ExtensionCommandContext, pi: ExtensionAPI, notify: Notice): Promise<void> {
 	const parsed = parseStartOptions(rawArgs);
 	if (parsed.error) {
@@ -378,42 +330,16 @@ async function runStart(rawArgs: string[], ctx: ExtensionCommandContext, pi: Ext
 	const getCwd = (ctx.sessionManager as { getCwd?: () => string }).getCwd;
 	const projectPath = options.scope === "project" && typeof getCwd === "function" ? getCwd.call(ctx.sessionManager) : undefined;
 
-	// 隐藏轮回调：经 slot().runtime 动态取最新会话的 ctx（服务跨 runtime 存活，闭包里的 ctx 会失效）。
-	// 实现是 custom 条目持久化（pi 落盘，重启可恢复）+ context 事件过滤（下次提问生效）。
+	// 裁剪回调实现已提升为模块级（hideRoundOp/cropEntryOp）：hooks 与 console-bridge 的 cropOps 共用
 	const hooks = {
-		onContextEdit: async ({ sessionFile: file, qIndex, hidden }: { sessionFile: string; qIndex: number; hidden: boolean }) => {
-			const rt = slot().runtime;
-			if (!rt) throw new Error("扩展 runtime 未就绪");
-			const current = rt.ctx.sessionManager.getSessionFile();
-			if (!current || resolvePath(current) !== resolvePath(file)) throw new Error("只能编辑当前 pi 会话（其它会话只读）");
-			// SAFETY: getBranch() 返回真实会话条目，字段是 EntryLike 的运行时超集（type/id/message 同名同义）。
-			const userId = userEntryIdOfQIndex(rt.ctx.sessionManager.getBranch() as unknown as EntryLike[], qIndex);
-			if (!userId) throw new Error(`轮次 ${qIndex} 不存在（或轮首条目缺 id）`);
-			const s = slot();
-			if (hidden) s.hiddenUserIds.add(userId);
-			else s.hiddenUserIds.delete(userId);
-			syncFingerprints(s, rt.ctx);
-			rt.pi.appendEntry(HIDDEN_CUSTOM_TYPE, { hidden: [...s.hiddenUserIds] });
-		},
+		onContextEdit: hideRoundOp,
+		onCropEntry: cropEntryOp,
 		getContextHidden: (): { sessionFile: string; ids: string[] } | null => {
 			const rt = slot().runtime;
 			const current = rt?.ctx.sessionManager.getSessionFile();
 			return current ? { sessionFile: current, ids: [...slot().hiddenUserIds] } : null;
 		},
 		// 单条裁剪回调：与整轮裁剪同一套校验（只能改当前 pi 会话），状态存自己的 custom 条目。
-		onCropEntry: async ({ sessionFile: file, entryId, cropped }: { sessionFile: string; entryId: string; cropped: boolean }) => {
-			const rt = slot().runtime;
-			if (!rt) throw new Error("扩展 runtime 未就绪");
-			const current = rt.ctx.sessionManager.getSessionFile();
-			if (!current || resolvePath(current) !== resolvePath(file)) throw new Error("只能裁剪当前 pi 会话（其它会话只读）");
-			// 只能裁当前分支上的条目（getEntry 对不存在/不在分支上的 id 返回 undefined）
-			if (!rt.ctx.sessionManager.getEntry(entryId)) throw new Error(`条目 ${entryId} 不存在（可能已切分支）`);
-			const s = slot();
-			if (cropped) s.croppedEntryIds.add(entryId);
-			else s.croppedEntryIds.delete(entryId);
-			syncFingerprints(s, rt.ctx);
-			rt.pi.appendEntry(CROPPED_CUSTOM_TYPE, { cropped: [...s.croppedEntryIds] });
-		},
 		getCropState: (): { sessionFile: string; ids: string[] } | null => {
 			const rt = slot().runtime;
 			const current = rt?.ctx.sessionManager.getSessionFile();
@@ -448,6 +374,11 @@ export default function (pi: ExtensionAPI) {
 		getCtx: () => slot().runtime?.ctx,
 		agentDir: AGENT_DIR,
 		log: (message) => process.stderr.write(`${message}\n`),
+		// 分离服务（/chat-helper 起的独立进程）经 /crop 回调走同一套裁剪实现（注册文件声明 crop 能力）
+		cropOps: {
+			onContextEdit: hideRoundOp,
+			onCropEntry: cropEntryOp,
+		},
 	});
 
 	// 分离服务命令（P1）：spawn 独立进程，与本命令（/deepseek-trail 进程内模式）并存；

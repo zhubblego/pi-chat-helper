@@ -137,6 +137,83 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		check("坏 JSON 400", badJson.res.status === 400, badJson.text);
 		const noFile = await post({ prompt: "x" });
 		check("缺 sessionFile 400", noFile.res.status === 400, noFile.text);
+
+		// ---- /crop 回调（P2）：能力注册＋鉴权＋错误语义 ----
+		check("无 cropOps 的注册不带 capabilities 字段", !("capabilities" in reg));
+		const cropCalls = [];
+		let cropError = null;
+		const cropBridge = createConsoleBridge({
+			pi,
+			getCtx: () => ctx,
+			agentDir,
+			heartbeatMs: 20,
+			cropOps: {
+				onContextEdit: async (req) => {
+					if (cropError) throw new Error(cropError);
+					cropCalls.push(["round", req]);
+				},
+				onCropEntry: async (req) => {
+					if (cropError) throw new Error(cropError);
+					cropCalls.push(["entry", req]);
+				},
+			},
+		});
+		const cropStarted = await cropBridge.start();
+		check("带 cropOps 的桥启动成功", cropStarted === true);
+		const cropReg = JSON.parse(fs.readFileSync(cropBridge.registrationPath, "utf8"));
+		check("注册文件声明 crop 能力", Array.isArray(cropReg.capabilities) && cropReg.capabilities.join() === "crop", JSON.stringify(cropReg.capabilities));
+		const cropBase = `http://127.0.0.1:${cropBridge.port}`;
+		const postCrop = async (body, options = {}) => {
+			const res = await fetch(`${cropBase}/crop`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${options.token ?? cropReg.token}`,
+					...(options.headers ?? {}),
+				},
+				body: typeof body === "string" ? body : JSON.stringify(body),
+			});
+			const text = await res.text();
+			let json = null;
+			try {
+					json = JSON.parse(text);
+			} catch {
+					/* 非 JSON 保留 text */
+				}
+			return { res, text, json };
+		};
+		const cropOnPlain = await fetch(`${base}/crop`, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${reg.token}` },
+			body: JSON.stringify({ op: "round", sessionFile: sessionA, qIndex: 0, hidden: true }),
+		});
+		check("无 crop 能力的桥 /crop 404", cropOnPlain.status === 404, String(cropOnPlain.status));
+		const cropNoAuth = await postCrop({ op: "round", sessionFile: sessionA, qIndex: 0, hidden: true }, { token: "" });
+		check("/crop 缺 token 401", cropNoAuth.res.status === 401 && cropNoAuth.json?.code === "unauthorized", cropNoAuth.text);
+		const cr1 = await postCrop({ op: "round", sessionFile: sessionA, qIndex: 2, hidden: true });
+		check(
+			"/crop round 回调收到 canonical 会话与参数",
+			cr1.res.status === 200 && cr1.json?.ok === true && cropCalls.at(-1)[0] === "round" && cropCalls.at(-1)[1].qIndex === 2 && cropCalls.at(-1)[1].hidden === true && cropCalls.at(-1)[1].sessionFile === canonicalSessionFile(sessionA),
+			cr1.text,
+		);
+		const cr2 = await postCrop({ op: "entry", sessionFile: sessionA, entryId: "e1", cropped: false });
+		check("/crop entry 回调收到参数", cr2.res.status === 200 && cropCalls.at(-1)[0] === "entry" && cropCalls.at(-1)[1].entryId === "e1" && cropCalls.at(-1)[1].cropped === false, cr2.text);
+		const cr3 = await postCrop({ op: "round", sessionFile: sessionB, qIndex: 0, hidden: true });
+		check("/crop 会话不匹配 409", cr3.res.status === 409 && cr3.json?.code === "session_mismatch", cr3.text);
+		const cr4 = await postCrop({ op: "wat", sessionFile: sessionA });
+		check("/crop op 非法 400", cr4.res.status === 400, cr4.text);
+		const cr5 = await postCrop({ op: "round", sessionFile: sessionA, qIndex: -1 });
+		check("/crop qIndex 非法 400", cr5.res.status === 400, cr5.text);
+		const cr6 = await postCrop({ op: "entry", sessionFile: sessionA });
+		check("/crop 缺 entryId 400", cr6.res.status === 400, cr6.text);
+		cropError = "轮次 9 不存在";
+		const cr7 = await postCrop({ op: "round", sessionFile: sessionA, qIndex: 9, hidden: true });
+		check("/crop 回调错误透传 409", cr7.res.status === 409 && cr7.json?.error === "轮次 9 不存在", cr7.text);
+		cropError = null;
+		const recs = registry.readConsoles({ consolesDir });
+		const withCap = recs.find((r) => Array.isArray(r.capabilities) && r.capabilities.includes("crop"));
+		check("registry 读到 crop 能力注册", Boolean(withCap) && withCap.port === cropBridge.port);
+		await cropBridge.close();
 		const empty = await post({ sessionFile: sessionA, prompt: "   " });
 		check("空 prompt 400", empty.res.status === 400 && empty.json?.code === "prompt_empty", empty.text);
 		const tooLong = await post({ sessionFile: sessionA, prompt: "x".repeat(32_001) });

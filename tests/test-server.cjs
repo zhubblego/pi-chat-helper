@@ -668,6 +668,110 @@ async function stopServer(child) {
 		check("prefs/session：重启后仍持久", sessionAfterRestart.threadId === "thread-x" && sessionAfterRestart.mode === "forward" && sessionAfterRestart.contextIds?.length === 2, JSON.stringify(sessionAfterRestart));
 		await prefsServer2.close();
 
+		// ---- P2：分离模式裁剪能力协商（无进程内 hooks，经 console-bridge /crop 回调）----
+		const { createConsoleBridge, canonicalSessionFile: cropCanonical } = await import(
+			pathToFileURL(path.join(ROOT, "trajectory-web", "server", "console-bridge.mjs")).href
+		);
+		const cropAgent = path.join(tmp, "crop-agent");
+		fs.mkdirSync(cropAgent, { recursive: true });
+		const cropProj = path.join(sessionsRoot, "--tmp-crop-proj--");
+		fs.mkdirSync(cropProj, { recursive: true });
+		const cropFile = writeSession(cropProj, { id: "crop-1", cwd: "/tmp/crop", first: "裁剪问", mtimeMs: recent });
+		fs.appendFileSync(
+			cropFile,
+			[
+				line({ type: "custom", id: "ch1", parentId: "a2", timestamp: H, customType: "pi-chat-helper.trajectory-hidden", data: { hidden: ["u1"] } }),
+				line({ type: "custom", id: "cc1", parentId: "ch1", timestamp: H, customType: "pi-chat-helper.trajectory-cropped", data: { cropped: ["a2"] } }),
+			].join("\n") + "\n",
+		);
+		const cropBridgeCalls = [];
+		let cropBridgeError = null;
+		const cropCtx = {
+			mode: "tui",
+			cwd: "/tmp/crop",
+			isIdle: () => true,
+			sessionManager: {
+				getSessionFile: () => cropFile,
+				getSessionId: () => "crop-1",
+				getCwd: () => "/tmp/crop",
+			},
+		};
+		const cropBridge = createConsoleBridge({
+			pi: { sendUserMessage: async () => {} },
+			getCtx: () => cropCtx,
+			agentDir: cropAgent,
+			heartbeatMs: 20,
+			cropOps: {
+				onContextEdit: async (req) => {
+					if (cropBridgeError) throw new Error(cropBridgeError);
+					cropBridgeCalls.push(["round", req]);
+				},
+				onCropEntry: async (req) => {
+					if (cropBridgeError) throw new Error(cropBridgeError);
+					cropBridgeCalls.push(["entry", req]);
+				},
+			},
+		});
+		check("P2：带 crop 能力的桥启动", (await cropBridge.start()) === true);
+		const cropServer = await createTrajectoryServer({
+			scope: "all",
+			webDir: WEB,
+			sessionsRoot,
+			codexRoot,
+			port: 0,
+			chat: false,
+			agentDir: cropAgent,
+		});
+		const cropApi = `${cropServer.url}api`;
+		const cropSessionBody = await (await fetch(`${cropApi}/session?source=pi&id=crop-1`)).json();
+		check(
+			"P2：能力位动态为真＋裁剪状态从文件恢复",
+			cropSessionBody.contextEdit === true && cropSessionBody.cropEdit === true && JSON.stringify(cropSessionBody.hiddenUserIds) === '["u1"]' && JSON.stringify(cropSessionBody.croppedEntryIds) === '["a2"]',
+			JSON.stringify({ contextEdit: cropSessionBody.contextEdit, hiddenUserIds: cropSessionBody.hiddenUserIds, croppedEntryIds: cropSessionBody.croppedEntryIds }),
+		);
+		const cropRound = await fetch(`${cropApi}/context-edit`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ source: "pi", session: "crop-1", qIndex: 0, hidden: true }),
+		});
+		check(
+			"P2：整轮裁剪经桥回调",
+			cropRound.status === 200 && cropBridgeCalls.at(-1)?.[0] === "round" && cropBridgeCalls.at(-1)[1].qIndex === 0 && cropBridgeCalls.at(-1)[1].hidden === true && cropBridgeCalls.at(-1)[1].sessionFile === cropCanonical(cropFile),
+			`${cropRound.status} ${JSON.stringify(cropBridgeCalls.at(-1))}`,
+		);
+		const cropEntry = await fetch(`${cropApi}/crop-entry`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ source: "pi", session: "crop-1", entryId: "a2", cropped: true }),
+		});
+		check(
+			"P2：单条裁剪经桥回调",
+			cropEntry.status === 200 && cropBridgeCalls.at(-1)?.[0] === "entry" && cropBridgeCalls.at(-1)[1].entryId === "a2" && cropBridgeCalls.at(-1)[1].cropped === true,
+			`${cropEntry.status} ${JSON.stringify(cropBridgeCalls.at(-1))}`,
+		);
+		cropBridgeError = "轮次 5 不存在";
+		const cropErr = await fetch(`${cropApi}/context-edit`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ source: "pi", session: "crop-1", qIndex: 0, hidden: true }),
+		});
+		check("P2：桥回调错误透传 409", cropErr.status === 409 && (await cropErr.json()).error === "轮次 5 不存在", String(cropErr.status));
+		cropBridgeError = null;
+		await cropBridge.close();
+		const cropOffline = await fetch(`${cropApi}/context-edit`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ source: "pi", session: "crop-1", qIndex: 0, hidden: true }),
+		});
+		check("P2：桥离线后 501 只读", cropOffline.status === 501, String(cropOffline.status));
+		const cropSessionOffline = await (await fetch(`${cropApi}/session?source=pi&id=crop-1`)).json();
+		check(
+			"P2：桥离线后能力位回落，文件态仍恢复",
+			cropSessionOffline.contextEdit === false && cropSessionOffline.cropEdit === false && JSON.stringify(cropSessionOffline.hiddenUserIds) === '["u1"]',
+			JSON.stringify({ contextEdit: cropSessionOffline.contextEdit, hiddenUserIds: cropSessionOffline.hiddenUserIds }),
+		);
+		await cropServer.close();
+
 		// 显式关闭状态库：API 503，首帧仍可渲染 system。
 		const noPrefsServer = await createTrajectoryServer({
 			scope: "all",

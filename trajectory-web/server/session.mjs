@@ -30,6 +30,7 @@
  * server 经 /api/context-edit 转发（见 app.mjs）。
  */
 import { readFileSync } from "node:fs";
+import { croppedIdsFromEntries, hiddenIdsFromEntries } from "./crop-state.mjs";
 
 export const LIGHT_CAP = 2000;
 
@@ -697,6 +698,11 @@ export function buildProjectionFrom({ header, entries, file }) {
 			updatedAt: typeof lastTs === "number" ? new Date(lastTs).toISOString() : undefined,
 			entryCount: branch.length,
 			questionCount: questions.filter((q) => q.index >= 0).length,
+			// 裁剪状态从分支 custom 条目恢复（最新一条生效）：前端剪刀态／分离服务状态回显共用
+			cropState: {
+				hiddenUserIds: hiddenIdsFromEntries(branch),
+				croppedEntryIds: croppedIdsFromEntries(branch),
+			},
 			totals,
 		},
 			questions,
