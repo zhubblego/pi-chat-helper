@@ -637,7 +637,7 @@ export function createTrajectoryServer(options) {
 			}
 
 			if (pathname === "/api/service-info") {
-				// 服务身份探针：/chat-helper start|stop 靠它识别本服务与收编外部实例（如 npm run dev）
+				// 服务身份探针：/chat-helper start|stop 靠它识别本服务与停掉外部实例（如 npm run dev）
 				sendJson(res, 200, {
 					name: "pi-chat-helper",
 				pid: process.pid,

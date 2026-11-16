@@ -57,13 +57,11 @@ async function runStart(rawArgs: string[], notify: Notice): Promise<void> {
 	const port = parsed.port ?? DEFAULT_SERVICE_PORT;
 	try {
 		const result = await ensureService({ mainPath: MAIN, agentDir: AGENT_DIR, port });
-		const tail =
-			result.status === "running"
-				? "（已在运行，直接复用）"
-				: result.status === "started"
-					? "（分离进程，不随本 TUI 退出）"
-					: "（进程已拉起，端口尚未就绪，稍后用 status 查看）";
-		notify(`分离服务：${result.url} · pid ${result.pid}\n范围：全部项目历史 + 全部可用轨迹源${tail}`);
+		const replacedNote = result.replaced.length
+			? `；先停旧实例 ${result.replaced.map((r) => `pid ${r.pid}（端口 ${r.port}）`).join("、")}`
+			: "";
+		const tail = result.status === "started" ? "（分离进程，不随本 TUI 退出）" : "（进程已拉起，端口尚未就绪，稍后用 status 查看）";
+		notify(`分离服务：${result.url} · pid ${result.pid}${replacedNote}\n范围：全部项目历史 + 全部可用轨迹源${tail}`);
 	} catch (err) {
 		notify(`分离服务启动失败：${(err as Error).message}`, "error");
 	}

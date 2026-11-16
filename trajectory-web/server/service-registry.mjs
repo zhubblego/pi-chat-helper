@@ -3,10 +3,12 @@
  *
  * 设计要点：
  *   - 服务本体由 main.mjs 独立进程承载（detached，TUI 退出不牵连）；
- *   - 唯一权威探针是 GET /api/service-info（回 name=pi-chat-helper），用于：
- *     识别「本服务」、收编外部启动的实例（如 npm run dev）、取真实 pid；
+ *   - 唯一权威探针是 GET /api/service-info（回 name=pi-chat-helper），用于识别
+ *     「本服务」与取真实 pid（含外部启动的实例，如 npm run dev）；
+ *   - start 先停后起：目标端口与记录端口上的既有实例（探针确认才杀）全部停掉，
+ *     再拉起新进程——保证同一 agentDir 名下只有一个后台；
  *   - 记录文件 <agentDir>/pi-chat-helper/service.json 只作提示（pid/port），停止时
- *     绝不盲杀记录里的 pid（防 pid 复用误伤）——只有探针确认是本服务才发 SIGTERM。
+ *     绝不盲杀记录里的 pid（防 pid 复用误伤）——只有探针确认是本服务才发信号。
  */
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -111,25 +113,31 @@ export function spawnDetachedService({ mainPath, agentDir, port, execPath = proc
 }
 
 /**
- * 确保服务在跑：探针命中即收编/复用，否则 detached 拉起并等就绪。
- * @returns {Promise<{status:"running"|"started"|"starting", pid:number, port:number, url:string}>}
+ * 启动分离服务：先停后起——目标端口与记录端口上的既有实例（探针确认是本服务才杀，
+ * SIGTERM 超时升级 SIGKILL）全部停掉后，再拉起新进程并等就绪；停不干净就报错，
+ * 绝不起第二个。保证同一 agentDir 名下只有一个后台。
+ * @returns {Promise<{status:"started"|"starting", pid:number, port:number, url:string, replaced:Array<{pid:number,port:number}>}>}
  */
 export async function ensureService({ mainPath, agentDir, port = DEFAULT_SERVICE_PORT, probeTimeoutMs = 400, readyTimeoutMs = 6000 }) {
-	// 1) 目标端口已有本服务：收编（覆盖外部启动方式，如 npm run dev）
-	const found = await probeServiceInfo(port, probeTimeoutMs);
-	if (found) {
-		writeServiceRecord(agentDir, { pid: found.pid, port, startedAt: found.startedAt ?? new Date().toISOString() });
-		return { status: "running", pid: found.pid, port, url: `http://127.0.0.1:${port}` };
-	}
-	// 2) 记录文件指向的服务还活着（可能换了端口？记录端口为准再探一次）
+	// 1) 停掉既有实例：目标端口的（含外部启动，如 npm run dev）＋记录文件指向的
+	const replaced = [];
+	const seen = new Set();
+	const onPort = await probeServiceInfo(port, probeTimeoutMs);
 	const record = readServiceRecord(agentDir);
-	if (record && isPidAlive(record.pid)) {
-		const again = await probeServiceInfo(record.port, probeTimeoutMs);
-		if (again && again.pid === record.pid) {
-			return { status: "running", pid: record.pid, port: record.port, url: `http://127.0.0.1:${record.port}` };
+	const onRecord = record && isPidAlive(record.pid) ? await probeServiceInfo(record.port, probeTimeoutMs) : null;
+	for (const target of [onPort, onRecord]) {
+		if (!target) continue;
+		const key = `${target.pid}:${target.port}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const outcome = await terminate(target, agentDir, 3000);
+		if (!outcome.stopped) {
+			throw new Error(`旧实例 pid ${target.pid}（端口 ${target.port}）停止失败，已放弃启动新实例`);
 		}
+		replaced.push({ pid: target.pid, port: target.port });
 	}
-	// 3) 拉起并等就绪
+	clearServiceRecord(agentDir);
+	// 2) 拉起并等就绪
 	const { pid } = spawnDetachedService({ mainPath, agentDir, port });
 	const deadline = Date.now() + readyTimeoutMs;
 	while (Date.now() < deadline) {
@@ -137,11 +145,11 @@ export async function ensureService({ mainPath, agentDir, port = DEFAULT_SERVICE
 		const ready = await probeServiceInfo(port, probeTimeoutMs);
 		if (ready) {
 			writeServiceRecord(agentDir, { pid: ready.pid, port, startedAt: ready.startedAt ?? new Date().toISOString() });
-			return { status: "started", pid: ready.pid, port, url: `http://127.0.0.1:${port}` };
+			return { status: "started", pid: ready.pid, port, url: `http://127.0.0.1:${port}`, replaced };
 		}
 		if (!isPidAlive(pid)) throw new Error(`服务进程 ${pid} 已退出（看 ${serviceLogFileFor(agentDir)} 排查）`);
 	}
-	return { status: "starting", pid, port, url: `http://127.0.0.1:${port}` };
+	return { status: "starting", pid, port, url: `http://127.0.0.1:${port}`, replaced };
 }
 
 /**
@@ -150,32 +158,44 @@ export async function ensureService({ mainPath, agentDir, port = DEFAULT_SERVICE
  */
 export async function stopService({ agentDir, port = DEFAULT_SERVICE_PORT, probeTimeoutMs = 400, waitMs = 3000 }) {
 	const record = readServiceRecord(agentDir);
-	const target = await probeServiceInfo(record?.port ?? port, probeTimeoutMs);
+	const target = (await probeServiceInfo(record?.port ?? port, probeTimeoutMs)) ?? (await probeServiceInfo(port, probeTimeoutMs));
 	if (!target) {
-		// 再试默认端口（记录可能早于收编前写入）
-		const fallback = await probeServiceInfo(port, probeTimeoutMs);
-		if (!fallback) {
-			if (record) clearServiceRecord(agentDir);
-			return { status: "not_running" };
-		}
-		return terminate(target ?? fallback, agentDir, waitMs);
+		// 记录存在但探针摸不到：仅清记录，不盲杀
+		if (record) clearServiceRecord(agentDir);
+		return { status: "not_running" };
 	}
-	return terminate(target, agentDir, waitMs);
+	const outcome = await terminate(target, agentDir, waitMs);
+	return outcome.stopped
+		? { status: "stopped", pid: outcome.pid, port: outcome.port }
+		: { status: "stop_failed", pid: outcome.pid, port: outcome.port };
 }
 
+/**
+ * 停掉一座已探针确认的服务：SIGTERM 温和退出，waitMs 内没退升级 SIGKILL 兜底，
+ * 先保证「只有一个后台」；成功后顺带清记录文件。
+ * @returns {Promise<{stopped:boolean, pid:number, port:number}>}
+ */
 async function terminate(info, agentDir, waitMs) {
+	await signalAndWait(info.pid, "SIGTERM", waitMs);
+	let stopped = !isPidAlive(info.pid);
+	if (!stopped) {
+		await signalAndWait(info.pid, "SIGKILL", 1500);
+		stopped = !isPidAlive(info.pid);
+	}
+	if (stopped) clearServiceRecord(agentDir);
+	return { stopped, pid: info.pid, port: info.port };
+}
+
+async function signalAndWait(pid, signal, waitMs) {
 	try {
-		process.kill(info.pid, "SIGTERM");
+		process.kill(pid, signal);
 	} catch {
 		/* 已退出按已停处理 */
 	}
 	const deadline = Date.now() + waitMs;
-	while (Date.now() < deadline && isPidAlive(info.pid)) {
+	while (Date.now() < deadline && isPidAlive(pid)) {
 		await new Promise((r) => setTimeout(r, 150));
 	}
-	const stopped = !isPidAlive(info.pid);
-	if (stopped) clearServiceRecord(agentDir);
-	return stopped ? { status: "stopped", pid: info.pid, port: info.port } : { status: "stop_failed", pid: info.pid, port: info.port };
 }
 
 /** 状态查询。 */

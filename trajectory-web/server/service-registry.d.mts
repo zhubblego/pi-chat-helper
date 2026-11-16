@@ -16,11 +16,18 @@ export interface ServiceInfo {
 	startedAt?: string;
 }
 
+export interface ReplacedService {
+	pid: number;
+	port: number;
+}
+
 export interface EnsureServiceResult {
-	status: "running" | "started" | "starting";
+	status: "started" | "starting";
 	pid: number;
 	port: number;
 	url: string;
+	/** 先停后起时被停掉的旧实例（没有则为空数组）。 */
+	replaced: ReplacedService[];
 }
 
 export interface StopServiceResult {

@@ -1,4 +1,4 @@
-// /chat-helper 分离服务（P1）：记录文件 / 探针 / 收编 / 拉起 / 停止
+// /chat-helper 分离服务（P1）：记录文件 / 探针 / 先停后起 / 拉起 / 停止
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -72,22 +72,47 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	const record = readServiceRecord(agentDir);
 	check("记录文件写入真实 pid/port", record && record.pid === result.pid && record.port === port, JSON.stringify(record));
 
-	// 收编路径：已运行时再 ensure 直接复用，不重复拉起
-	const again = await ensureService({ mainPath: MAIN, agentDir, port, probeTimeoutMs: 300 });
-	check("重复 start 收编不另起进程", again.status === "running" && again.pid === result.pid, JSON.stringify(again));
+	// 先停后起：已运行时再 start 停掉旧实例再起新进程（保证只有一个后台）
+	const again = await ensureService({ mainPath: MAIN, agentDir, port, probeTimeoutMs: 300, readyTimeoutMs: 15000 });
+	check(
+		"重复 start 先停旧实例再起新进程",
+		again.status === "started" && again.pid > 0 && again.pid !== result.pid && again.replaced?.length === 1 && again.replaced[0].pid === result.pid,
+		JSON.stringify(again),
+	);
+	await sleep(200);
+	check("旧实例进程已退出", isPidAlive(result.pid) === false);
+	const newInfo = await probeServiceInfo(port, 500);
+	check("端口上是新实例", newInfo !== null && newInfo.pid === again.pid, JSON.stringify(newInfo));
 
 	const status1 = await serviceStatus({ agentDir, port });
-	check("status 报告运行中", status1.running === true && status1.pid === result.pid, JSON.stringify(status1));
+	check("status 报告运行中", status1.running === true && status1.pid === again.pid, JSON.stringify(status1));
 
 	// ---- 停止：探针确认后 SIGTERM，记录清理 ----
 	const stopped = await stopService({ agentDir, port });
-	check("stop 停掉分离进程", stopped.status === "stopped" && stopped.pid === result.pid, JSON.stringify(stopped));
+	check("stop 停掉分离进程", stopped.status === "stopped" && stopped.pid === again.pid, JSON.stringify(stopped));
 	check("停止后记录清理", !recordExists(agentDir));
 	await sleep(200);
 	check("停止后探针为空", (await probeServiceInfo(port, 300)) === null);
 
 	const stoppedAgain = await stopService({ agentDir, port });
 	check("重复 stop 报未运行", stoppedAgain.status === "not_running", JSON.stringify(stoppedAgain));
+
+	// ---- 换端口 start：同样先停旧实例，不并存双后台 ----
+	const port2 = 20000 + Math.floor(Math.random() * 20000);
+	const first = await ensureService({ mainPath: MAIN, agentDir, port, probeTimeoutMs: 300, readyTimeoutMs: 15000 });
+	check("换端口前先起一个", first.status === "started" && first.pid > 0, JSON.stringify(first));
+	const moved = await ensureService({ mainPath: MAIN, agentDir, port: port2, probeTimeoutMs: 300, readyTimeoutMs: 15000 });
+	check(
+		"换端口 start 停旧起新不并存",
+		moved.status === "started" && moved.pid !== first.pid && moved.replaced?.length === 1 && moved.replaced[0].pid === first.pid,
+		JSON.stringify(moved),
+	);
+	await sleep(200);
+	check("旧端口探针为空", (await probeServiceInfo(port, 300)) === null);
+	const rec2 = readServiceRecord(agentDir);
+	check("记录指向新端口实例", rec2 && rec2.pid === moved.pid && rec2.port === port2, JSON.stringify(rec2));
+	const stopped2 = await stopService({ agentDir, port: port2 });
+	check("stop 停掉新端口实例", stopped2.status === "stopped" && stopped2.pid === moved.pid, JSON.stringify(stopped2));
 
 	// ---- 停止安全性：记录里的 pid 摸不到服务时只清记录、不盲杀 ----
 	const victim = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"], { stdio: "ignore" });
