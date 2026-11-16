@@ -940,19 +940,36 @@ function eventCropped(ev, q) {
 	return state.croppedEntries.has(entryIdOf(ev));
 }
 
-/** 轮头勾选态（由条目选中集派生）：all 全选中 / some 部分 / none 未选。 */
+/**
+ * 轮内「当前视图可见」的事件：类型过滤 ∩ 工具排除 ∩ 视角（含裁剪）∩ 搜索命中。
+ * 轮头全选与勾选态派生与渲染共用同一口径——选中的永远是看得见的行，
+ * 被过滤/视角/搜索隐藏的条目不进选择集（否则上下文列表点不开详情，不一致）。
+ */
+function visibleEventsOf(q, matches = null) {
+	return (q?.events ?? []).filter(
+		(ev) =>
+			eventPasses(state.filters, ev.kind) &&
+			eventToolPasses(state.toolExcluded, ev) &&
+			eventInPerspective(ev, state.perspective, eventCropped(ev, q)) &&
+			// 压缩摘要已提升到顶部 lead 区，轮内不逸（仅模型视角）
+			!(state.perspective === "model" && ev.kind === "compaction") &&
+			(!matches || matches.has(ev.id)),
+	);
+}
+
+/** 轮头勾选态（由「可见条目」的选中情况派生）：all 全选中 / some 部分 / none 未选。 */
 function roundSelectedState(q) {
-	const ids = (q?.events ?? []).map((ev) => ev.id);
+	const ids = visibleEventsOf(q).map((ev) => ev.id);
 	if (!ids.length) return "none";
 	const on = ids.filter((id) => state.selectedEvs.has(id)).length;
 	if (on === 0) return "none";
 	return on === ids.length ? "all" : "some";
 }
 
-/** 轮头 checkbox：全选/取消全选本轮所有条目（含被过滤掉、折叠中的条目）。 */
+/** 轮头 checkbox：全选/取消全选本轮「当前视图可见」的条目；被过滤/视角/搜索隐藏的不动。 */
 function toggleRoundSelected(index) {
 	const q = (state.data?.questions ?? []).find((x) => x.index === index);
-	const ids = (q?.events ?? []).map((ev) => ev.id);
+	const ids = visibleEventsOf(q).map((ev) => ev.id);
 	if (!ids.length) return;
 	const all = ids.every((id) => state.selectedEvs.has(id));
 	if (all) {
@@ -1180,15 +1197,7 @@ function renderMain() {
 			: []),
 		...questions
 			.map((q) => {
-			const shown = (q.events ?? []).filter(
-				(ev) =>
-					eventPasses(state.filters, ev.kind) &&
-					eventToolPasses(state.toolExcluded, ev) &&
-					eventInPerspective(ev, state.perspective, eventCropped(ev, q)) &&
-					// 压缩摘要已提升到顶部 lead 区，轮内不再渲染（仅模型视角）
-					!(modelView && ev.kind === "compaction") &&
-					(!matches || matches.has(ev.id)),
-			);
+			const shown = visibleEventsOf(q, matches);
 			// 搜索激活时：无命中的轮次整轮隐藏（过滤 ∩ 搜索，不再渲染空框）；
 			// 模型视角下被压缩/裁剪殆尽的轮同理整轮隐藏（其内容只剩摘要或已不在上下文）
 			if ((matches || state.perspective === "model") && shown.length === 0) return null;
@@ -1223,8 +1232,8 @@ function renderMain() {
 						class: "q-check",
 						type: "checkbox",
 						dataset: { check: String(q.index) },
-						title: roundSel === "all" ? `取消全选${roundLabel}` : `全选${roundLabel}的所有条目`,
-						"aria-label": `全选${roundLabel}的所有条目`,
+						title: roundSel === "all" ? `取消全选${roundLabel}（可见条目）` : `全选${roundLabel}的可见条目（过滤/搜索隐藏的不选）`,
+						"aria-label": `全选${roundLabel}的可见条目`,
 						checked: roundSel === "all",
 					}),
 				);

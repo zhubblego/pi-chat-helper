@@ -708,7 +708,13 @@ const check = (label, cond, extra = "") => {
 	check("事件行带行级剪刀与 checkbox", appSource.includes('class: "ev-eye"') && appSource.includes('class: "ev-check"') && appSource.includes("state.selectedEvs.has(ev.id)"));
 	check("checkbox 仅在蒸馏模式渲染（行级 + 轮头）", appSource.split("if (selectMode()) {").length - 1 === 2 && appSource.includes("function selectMode()") && appSource.includes("return state.distillMode") && !appSource.includes("state.chatOpen || state.distillMode"));
 	check("蒸馏按钮：裁剪右侧 + 文字变「蒸馏中」+ 开态配色", indexSource.indexOf('id="crop-btn"') < indexSource.indexOf('id="distill-btn"') && indexSource.includes('id="distill-label"') && appSource.includes("function setDistillMode") && appSource.includes('el("distill-label").textContent = state.distillMode ? "蒸馏中" : "蒸馏"') && appSource.includes('el("distill-btn").addEventListener("click"') && styleSource.includes('#distill-btn[aria-pressed="true"]'));
-	check("轮头 checkbox = 全选本轮所有条目（含被过滤掉的）", appSource.includes("function toggleRoundSelected") && /function toggleRoundSelected\(index\)[\s\S]*?\(q\?\.events \?\? \[\]\)\.map\(\(ev\) => ev\.id\)/.test(appSource) && appSource.includes("toggleRoundSelected(Number(check.dataset.check))") && appSource.includes("function roundSelectedState"));
+	check(
+		"轮头 checkbox = 全选本轮可见条目（过滤/视角/搜索隐藏的不进选择集）",
+		appSource.includes("function visibleEventsOf") &&
+			/function toggleRoundSelected\(index\)[\s\S]{0,400}?visibleEventsOf\(q\)\.map\(\(ev\) => ev\.id\)/.test(appSource) &&
+			/function roundSelectedState\(q\)[\s\S]{0,300}?visibleEventsOf\(q\)\.map\(\(ev\) => ev\.id\)/.test(appSource) &&
+			appSource.includes("toggleRoundSelected(Number(check.dataset.check))"),
+	);
 	check("轮头勾选态由条目选中集派生（all/some/none，已删除 selectedQs）", appSource.includes('return on === ids.length ? "all" : "some"') && !appSource.includes("selectedQs") && !indexSource.includes("selectedQs"));
 	check("行级控件点击先于行展开（否则点剪刀会开面板）", appSource.indexOf('closest(".ev-eye")') < appSource.indexOf('closest(".ev")') && appSource.includes('closest(".ev-check")'));
 	check("单条裁剪真剔模型上下文：走 /api/crop-entry，按 entry id 存", appSource.includes("async function toggleEntryCrop") && appSource.includes('\"/api/crop-entry\"') && appSource.includes("function entryIdOf") && serverSource.includes('\"/api/crop-entry\"') && serverSource.includes("options.onCropEntry({ sessionFile: session.file, entryId, cropped })"));
@@ -744,9 +750,10 @@ const check = (label, cond, extra = "") => {
 	check(
 		"模型视角压缩摘要置顶（lead 区），轮内不再渲染",
 		appSource.includes('class: "context-lead"') &&
-			appSource.includes('!(modelView && ev.kind === "compaction")') &&
+			appSource.includes('!(state.perspective === "model" && ev.kind === "compaction")') &&
 			appSource.includes('ev.kind === "compaction" &&') &&
 			appSource.includes("ev.inContext !== false &&") &&
+			appSource.includes("visibleEventsOf(q, matches)") &&
 			styleSource.includes(".context-lead"),
 	);
 	check(
