@@ -279,7 +279,7 @@ export function createTrajectoryServer(options) {
 	const codexRoot = options.codexRoot ? resolve(options.codexRoot) : DEFAULT_CODEX_ROOT;
 	const liveWindowMs = options.liveWindowMs ?? LIVE_WINDOW_MS;
 	const host = options.host ?? "127.0.0.1";
-	const port = options.port ?? 7717;
+	const port = options.port ?? 7788;
 	const sessionFile = options.sessionFile ? resolve(options.sessionFile) : undefined;
 	const scope = options.scope ?? (sessionFile ? "project" : "all");
 	if (scope === "project" && !sessionFile) throw new Error("scope=project 需要 --session <会话文件>");

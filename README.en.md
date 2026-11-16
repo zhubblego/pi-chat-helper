@@ -95,29 +95,21 @@ Two things work out of the box after installation:
 **2. Watch session trajectories in the browser**
 
 ```text
-/deepseek-trail start               # default 127.0.0.1:7717, all sessions of the current project (auto-falls back on port conflicts)
-/deepseek-trail start --codex       # current project: pi + Codex (codex filtered by the current working directory)
-/deepseek-trail start --all         # all project histories + all available sources
-/deepseek-trail start --port 7799   # port can be combined with either switch above
-/deepseek-trail stop                # stop the service
+/chat-helper start               # default 127.0.0.1:7788, all project histories + all available sources
+/chat-helper start 7799          # custom port (an already-running instance is stopped first, keeping a single background)
+/chat-helper status              # show the running service URL and pid
+/chat-helper stop                # stop the service
 ```
 
-You can also run a standalone server outside pi to watch **all pi history** including live sessions (grouped by project, with a live badge), plus local **Codex history**:
+The service is a detached background process (survives TUI exit, watches all history across projects); cropping, tool origins, focus and forwarding call back into live pi TUIs via the console bridge. You can also run it directly:
 
 ```bash
-npm run dev        # default http://127.0.0.1:7788
-# equivalent: node trajectory-web/server/main.mjs --scope all --port 7788
+npm run dev        # equivalent: node trajectory-web/server/main.mjs --scope all --port 7788
 ```
 
-## Two startup modes
+## Service hosting
 
-|  | Mode A (pi plugin) | Mode B (standalone web server) |
-|---|---|---|
-| Start | run `/deepseek-trail start [port] [--codex] [--all]` inside pi | `npm run dev` (default 7788) |
-| Scope | all sessions of the current project by default; `--all` same as mode B | all pi history + live sessions (grouped by project) |
-| Sources | pi only by default; `--codex` adds Codex, `--all` all available | lists every agent available on the host (pi, Codex, …) |
-| Lifetime | bound to this pi instance, stops when it exits | standalone and persistent, independent of pi |
-| Implementation | in-process HTTP service | separate node process |
+The single entry point is `/chat-helper` (the old `/deepseek-trail` in-process mode is retired): it spawns a detached background process (`main.mjs --scope all`) on port 7788 by default, surviving TUI exit; `start` stops existing probe-confirmed instances first (including ones started via `npm run dev`), guaranteeing a single background. Cropping/context editing, tool origins, session focus and console forwarding all flow through the bridge back into live pi TUIs (15s heartbeat TTL).
 
 ## Trajectory sources
 
@@ -141,7 +133,7 @@ List scans only read file headers (pi 256KB, Codex chunked with early stop) and 
 git clone git:github.com/zhubblego/pi-chat-helper
 cd pi-chat-helper
 
-# dev load (the root index.ts is the aggregate entry, registering /questions and /deepseek-trail)
+# dev load (the root index.ts is the aggregate entry, registering /questions and /chat-helper)
 pi -e .
 pi -ne -e .        # load only this repo's dev version, without stacking other installed extensions
 ```

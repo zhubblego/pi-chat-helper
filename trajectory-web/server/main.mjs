@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * main.mjs — 轨迹观察服务的独立启动入口（模式 B：观察全部 pi 历史与运行中的会话）。
+ * main.mjs — 轨迹观察服务的独立启动入口（/chat-helper 与 npm run dev 都从这里起）。
  *
  * 常用：
  *   npm run dev                                   # 全局范围，默认端口 7788

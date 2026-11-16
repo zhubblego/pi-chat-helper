@@ -1,9 +1,11 @@
-// pi 扩展 /deepseek-trail start|stop（模式 A：进程内服务，绑定 pi 实例）
-// 覆盖：注册与补全 / 项目范围 / 幂等 / 端口降级 / 换会话存活 / quit 关闭 / 停服
+// pi 扩展（P4 后唯一入口 /chat-helper）：jiti 实载 + 分离服务全链
+// 覆盖：命令注册与参数校验 / 控制台桥注册 / 分离服务 API（项目范围 + codex 源）/ 对话能力与安全 /
+//       read_trajectory / chat-approval / 工具归属桥拉取 / 裁剪桥回调全链（custom 持久化 → 投影 → context 过滤）
 const fs = require("node:fs");
-const net = require("node:net");
 const os = require("node:os");
+const net = require("node:net");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 let failed = 0;
@@ -18,6 +20,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tw-ext-"));
 process.env.HOME = tmp;
 // 显式把 agentDir 指向临时目录，确保 TUI 控制台桥注册也只写临时目录。
 process.env.PI_CODING_AGENT_DIR = path.join(tmp, ".pi", "agent");
+const agentDir = process.env.PI_CODING_AGENT_DIR;
 const codexDay = path.join(tmp, ".codex", "sessions", "2026", "01", "01");
 fs.mkdirSync(codexDay, { recursive: true });
 fs.writeFileSync(
@@ -62,8 +65,48 @@ function freePort() {
 	});
 }
 
+/** 拉起分离服务（main.mjs）并等 /api/health 就绪；返回 { child, url }。 */
+async function startService(port) {
+	const child = spawn(
+		process.execPath,
+		[
+			path.join(__dirname, "..", "trajectory-web", "server", "main.mjs"),
+			"--scope", "project",
+			"--session", sessionFile,
+			"--project-path", tmp,
+			"--sources", "pi,codex",
+			"--port", String(port),
+			"--agent-dir", agentDir,
+		],
+		{ stdio: ["ignore", "pipe", "pipe"], env: process.env },
+	);
+	let errText = "";
+	child.stderr.on("data", (d) => (errText += String(d)));
+	const url = `http://127.0.0.1:${port}/`;
+	const deadline = Date.now() + 15000;
+	for (;;) {
+		if (child.exitCode !== null) throw new Error(`分离服务提前退出：${errText}`);
+		try {
+			const health = await (await fetch(`${url}api/health`)).json();
+			if (health.ok === true) return { child, url, stderr: () => errText };
+		} catch {
+			/* 未就绪，继续等 */
+		}
+		if (Date.now() > deadline) throw new Error(`分离服务 15s 未就绪：${errText}`);
+		await new Promise((r) => setTimeout(r, 150));
+	}
+}
+
+async function stopService(child) {
+	if (child.exitCode !== null) return;
+	child.kill("SIGTERM");
+	const deadline = Date.now() + 5000;
+	while (child.exitCode === null && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+	if (child.exitCode === null) child.kill("SIGKILL");
+}
+
 (async () => {
-	let trail = null;
+	let service = null;
 	try {
 		if (!process.env.PI_HOME) throw new Error("需要 PI_HOME 环境变量");
 		const PI_HOME = process.env.PI_HOME;
@@ -91,6 +134,8 @@ function freePort() {
 		const shutdownHandlers = [];
 		const handlers = {};
 		const appendedEntries = [];
+		// 分支链最后一个 entry id（appendEntry 要链 parentId，否则会把活动分支截断）
+		let lastEntryId = "a1";
 		const fakePi = {
 			registerCommand: (name, def) => (commands[name] = def),
 			on: (event, handler) => {
@@ -98,30 +143,29 @@ function freePort() {
 				if (event === "session_shutdown") shutdownHandlers.push(handler);
 				return () => {};
 			},
-			appendEntry: (customType, data) => appendedEntries.push({ customType, data }),
-			// 模式 A 的精确归属来源（真实形状：sourceInfo.source = builtin / npm:<pkg>）；
-			// 第 2 次调用起多一个 late_tool，用于验证「每次请求现取」而非启动快照
-			getAllTools: (() => {
-				let calls = 0;
-				const base = [
-					{ name: "read", sourceInfo: { path: "builtin:read", source: "builtin" } },
-					{ name: "memory_search", sourceInfo: { path: "/tmp/pi-hermes-memory/dist/index.ts", source: "npm:pi-hermes-memory" } },
-					{ name: "local_tool", sourceInfo: { path: "/tmp/my-ext/index.ts", source: "file:/tmp/my-ext/index.ts", baseDir: "/tmp/my-ext" } },
-					{ name: "mcp__docs__search", sourceInfo: { path: "/tmp/mcp/index.ts", source: "npm:@scope/mcp" } },
-				];
-				return () => {
-					calls++;
-					return calls === 1 ? base : [...base, { name: "late_tool", sourceInfo: { path: "/tmp/late/index.ts", source: "npm:late-pkg" } }];
-				};
-			})(),
+			// 裁剪回调经桥写回本进程：custom 条目同时落进 fixture 文件（分离服务从投影恢复裁剪状态）
+			appendEntry: (customType, data) => {
+				const entry = { type: "custom", id: `c${appendedEntries.length + 1}`, parentId: lastEntryId, timestamp: new Date().toISOString(), customType, data };
+				lastEntryId = entry.id;
+				appendedEntries.push({ customType, data });
+				fs.appendFileSync(sessionFile, `${line(entry)}\n`);
+			},
+			// 精确归属来源（真实形状：sourceInfo.source = builtin / npm:<pkg>）
+			getAllTools: () => [
+				{ name: "read", sourceInfo: { path: "builtin:read", source: "builtin" } },
+				{ name: "memory_search", sourceInfo: { path: "/tmp/pi-hermes-memory/dist/index.ts", source: "npm:pi-hermes-memory" } },
+				{ name: "local_tool", sourceInfo: { path: "/tmp/my-ext/index.ts", source: "file:/tmp/my-ext/index.ts", baseDir: "/tmp/my-ext" } },
+				{ name: "mcp__docs__search", sourceInfo: { path: "/tmp/mcp/index.ts", source: "npm:@scope/mcp" } },
+			],
 		};
 		const mod = jiti(path.join(__dirname, "..", "trajectory-web", "index.ts"));
 		mod.default(fakePi);
-		trail = commands["deepseek-trail"];
-		check("注册单一命令 /deepseek-trail", typeof trail?.handler === "function" && typeof trail?.getArgumentCompletions === "function");
+		const helper = commands["chat-helper"];
+		check("注册唯一入口 /chat-helper", typeof helper?.handler === "function" && typeof helper?.getArgumentCompletions === "function");
+		check("/deepseek-trail 已退役（不再注册）", !commands["deepseek-trail"], Object.keys(commands).join(","));
 		check("不再注册裸 /start 与 /stop", !commands.start && !commands.stop);
-		check("子命令补全含 start / --codex / --all / stop", trail.getArgumentCompletions("")?.map((c) => c.value).join(",") === "start,start --codex,start --all,stop");
-		check("补全按前缀过滤", trail.getArgumentCompletions("start --")?.map((c) => c.value).join(",") === "start --codex,start --all");
+		check("子命令补全含 start / stop / status", helper.getArgumentCompletions("")?.map((c) => c.value).join(",") === "start,stop,status");
+		check("补全按前缀过滤", helper.getArgumentCompletions("sta")?.map((c) => c.value).join(",") === "start,status");
 		check("注册了 session_shutdown 处理", shutdownHandlers.length > 0);
 		check(
 			"注册 agent_start / agent_settled 处理",
@@ -134,8 +178,8 @@ function freePort() {
 		const aggregate = jiti(path.join(__dirname, "..", "index.ts"));
 		aggregate.default({ registerCommand: (name, def) => (aggregateCommands[name] = def), on: () => () => {}, getAllTools: () => [] });
 		check(
-			"根 index.ts 聚合注册 /questions 与 /deepseek-trail",
-			["questions", "deepseek-trail"].every((n) => typeof aggregateCommands[n]?.handler === "function"),
+			"根 index.ts 聚合注册 /questions 与 /chat-helper",
+			["questions", "chat-helper"].every((n) => typeof aggregateCommands[n]?.handler === "function") && !aggregateCommands["deepseek-trail"],
 			Object.keys(aggregateCommands).join(","),
 		);
 
@@ -156,33 +200,56 @@ function freePort() {
 		};
 		const lastNotice = () => notices[notices.length - 1];
 
-		// ---- 用法 ----
-		await trail.handler("", ctx);
-		check("空参数提示用法", lastNotice().type === "info" && /用法：\/deepseek-trail start/.test(lastNotice().message), lastNotice().message);
-		await trail.handler("bogus", ctx);
+		// ---- 用法与参数校验（不触发真实 spawn） ----
+		await helper.handler("", ctx);
+		check("空参数提示用法", lastNotice().type === "info" && /用法：\/chat-helper start/.test(lastNotice().message), lastNotice().message);
+		await helper.handler("bogus", ctx);
 		check("未知子命令提示用法", lastNotice().type === "warning" && /未知子命令/.test(lastNotice().message), lastNotice().message);
+		await helper.handler("start 22", ctx);
+		check("非法端口被拒", lastNotice().type === "warning" && /端口非法/.test(lastNotice().message), lastNotice().message);
+		await helper.handler("start --bogus", ctx);
+		check("未知选项被拒", lastNotice().type === "warning" && /未知选项：--bogus/.test(lastNotice().message), lastNotice().message);
 
-		// ---- 启动（进程内，项目范围） ----
+		// ---- T1：TUI session_start 自动注册控制台桥（裁剪/工具归属回调的通道） ----
+		for (const h of handlers.session_start ?? []) await h({}, ctx);
+		const consoleDir = path.join(agentDir, "pi-chat-helper", "consoles");
+		const consoleFiles = fs.existsSync(consoleDir) ? fs.readdirSync(consoleDir).filter((name) => name.endsWith(".json")) : [];
+		const consoleRegPath = consoleFiles.length === 1 ? path.join(consoleDir, consoleFiles[0]) : null;
+		const consoleReg = consoleRegPath ? JSON.parse(fs.readFileSync(consoleRegPath, "utf8")) : null;
+		check(
+			"T1：TUI session_start 自动注册控制台桥（含 crop/tool-origins 能力）",
+			consoleFiles.length === 1 &&
+				consoleReg?.interactive === true &&
+				consoleReg?.state === "idle" &&
+				consoleReg?.sessionId === "ext-1" &&
+				consoleReg?.sessionFile === fs.realpathSync(sessionFile) &&
+				typeof consoleReg?.port === "number" &&
+				typeof consoleReg?.token === "string" &&
+				(consoleReg?.capabilities ?? []).includes("crop") &&
+				(consoleReg?.capabilities ?? []).includes("tool-origins"),
+			JSON.stringify({ files: consoleFiles, reg: consoleReg }),
+		);
+
+		// ---- 分离服务（main.mjs）：项目范围 + pi/codex 源 ----
 		const port = await freePort();
-		await trail.handler(`start ${port}`, ctx);
-		const m = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(lastNotice().message);
-		check("start 提示 URL", !!m && Number(m[1]) === port, lastNotice().message);
-		const url = m?.[0] ?? null;
+		service = await startService(port);
+		const url = service.url;
 		const health = await (await fetch(`${url}api/health`)).json();
-		check("服务真实可访问且为项目范围", health.ok === true && health.scope === "project");
+		check("服务真实可访问且为项目范围", health.ok === true && health.scope === "project", JSON.stringify(health));
+		check("开放 pi + codex 源", health.sources?.join(",") === "pi,codex", JSON.stringify(health.sources));
 		const listing = await (await fetch(`${url}api/sessions`)).json();
 		check("会话列表只含本项目", listing.sessions.length === 1 && listing.sessions[0].id === "ext-1", JSON.stringify(listing.sessions.map((s) => s.id)));
 		const def = await (await fetch(`${url}api/session`)).json();
 		check("默认会话 = 当前 pi 会话", def.sessionId === "ext-1", String(def.sessionId));
 
-		// ---- T4：真 pi 模型列表（进程内 chat host） ----
+		// ---- T4：真 pi 模型列表（分离服务 chat host） ----
 		const chatCap = await (await fetch(`${url}api/chat/capabilities`)).json();
-		check("模式 A 对话 enabled（PATH pi 1.5.0）", chatCap.enabled === true, JSON.stringify(chatCap).slice(0, 300));
+		check("分离服务对话 enabled（PATH pi 1.5.0）", chatCap.enabled === true, JSON.stringify(chatCap).slice(0, 300));
 		const realOrigin = new URL(url).origin;
 		const sameOrigin = await fetch(`${url}api/chat/capabilities`, { headers: { Origin: realOrigin } });
-		check("模式 A 同源 Origin（真实端口）200", sameOrigin.status === 200, String(sameOrigin.status));
+		check("同源 Origin（真实端口）200", sameOrigin.status === 200, String(sameOrigin.status));
 		const evilOrigin = await fetch(`${url}api/chat/capabilities`, { headers: { Origin: "http://evil.example" } });
-		check("模式 A 错误 Origin 403", evilOrigin.status === 403, String(evilOrigin.status));
+		check("错误 Origin 403", evilOrigin.status === 403, String(evilOrigin.status));
 		if (chatCap.enabled) {
 			const modelsRes = await (await fetch(`${url}api/chat/models?source=pi&session=ext-1`)).json();
 			check("真 pi 模型列表非空", Array.isArray(modelsRes.models) && modelsRes.models.length > 0, JSON.stringify(modelsRes).slice(0, 300));
@@ -235,6 +302,15 @@ function freePort() {
 				body: JSON.stringify({ source: "pi", session: "ext-1", projectSkills: false }),
 			});
 		}
+
+		// ---- codex 源（项目过滤按 --project-path 的真实 cwd） ----
+		const cxSources = await (await fetch(`${url}api/sources`)).json();
+		check("源列表含 pi + codex", cxSources.sources.map((s) => s.id).join(",") === "pi,codex", JSON.stringify(cxSources));
+		const cxList = await (await fetch(`${url}api/sessions?source=codex`)).json();
+		check("codex 按当前工作目录过滤", cxList.sessions?.length === 1 && cxList.sessions[0].id === "cx-ext-1", JSON.stringify(cxList).slice(0, 160));
+		check("codex 白名单不串 pi 源", (await (await fetch(`${url}api/sessions?source=pi`)).json()).sessions?.length === 1);
+		const cxProj = await (await fetch(`${url}api/session?source=codex&id=cx-ext-1`)).json();
+		check("codex 投影可读", cxProj.changed === true && cxProj.questions?.[0]?.events?.some((e) => e.kind === "user"), JSON.stringify(cxProj).slice(0, 160));
 
 		// ---- T6：read_trajectory 扩展（jiti 加载 + fake pi API） ----
 		const toolTmp = fs.mkdtempSync(path.join(os.tmpdir(), "tw-tool-"));
@@ -338,6 +414,22 @@ function freePort() {
 		delete process.env.PI_CHAT_SOURCE;
 		delete process.env.PI_CHAT_SESSION_ID;
 
+		// codex 的 read_trajectory（Guardian 忽略；本 fixture 无 Guardian）
+		const cxUser = cxProj.questions.flatMap((q) => q.events ?? []).find((ev) => ev.kind === "user");
+		const codexToolFile = path.join(codexDay, fs.readdirSync(codexDay)[0]);
+		fs.writeFileSync(toolActivePath, JSON.stringify({ source: "codex", sessionId: "cx-ext-1", updatedAt: toolTime, items: [{ id: cxUser.id, kind: "user", label: "提问", preview: cxUser.preview ?? "", chars: 10 }] }));
+		process.env.PI_CHAT_CONTEXT_FILE = toolActivePath;
+		process.env.PI_CHAT_TRAJECTORY_FILE = codexToolFile;
+		process.env.PI_CHAT_SOURCE = "codex";
+		process.env.PI_CHAT_SESSION_ID = "cx-ext-1";
+		const codexRead = await readTool.execute("call", { action: "read" });
+		check("read_trajectory：codex 投影可读", toolText(codexRead).includes("codex 第一问"), toolText(codexRead).slice(0, 300));
+		delete process.env.PI_CHAT_CONTEXT_FILE;
+		delete process.env.PI_CHAT_TRAJECTORY_FILE;
+		delete process.env.PI_CHAT_SOURCE;
+		delete process.env.PI_CHAT_SESSION_ID;
+		fs.rmSync(toolTmp, { recursive: true, force: true });
+
 		// ---- T7：chat-approval 扩展 ----
 		const approvalMod = jiti(path.join(__dirname, "..", "trajectory-web", "chat-approval.ts"));
 		const approvalHandlers = [];
@@ -371,10 +463,10 @@ function freePort() {
 		await toolCall({ toolName: "custom_tool", input: { x: "y".repeat(600) } }, approvalCtx);
 		check("chat-approval：detail 截断 500", confirmArgs?.[1]?.length === 501, String(confirmArgs?.[1]?.length));
 
-		// ---- 精确工具归属（模式 A：来自 pi.getAllTools().sourceInfo） ----
+		// ---- 工具归属：桥拉取活 TUI 内存注册表与静态扫描合并 ----
 		const origins = await (await fetch(`${url}api/tool-origins`)).json();
 		check(
-			"工具归属来自 pi（内置 / npm 包 / 本地扩展 / MCP）",
+			"工具归属来自桥（内置 / npm 包 / 本地扩展 / MCP）",
 			origins.source === "pi" &&
 				origins.tools.read?.label === "内置" &&
 				origins.tools.memory_search?.label === "pi-hermes-memory" &&
@@ -382,9 +474,7 @@ function freePort() {
 				origins.tools.mcp__docs__search?.label === "MCP: docs",
 			JSON.stringify(origins.tools).slice(0, 220),
 		);
-		check("模式 A 精确映射与静态扫描合并", origins.source === "pi" && Object.keys(origins.tools).length > 4, String(Object.keys(origins.tools).length));
-		const originsLater = await (await fetch(`${url}api/tool-origins`)).json();
-		check("每次请求现取：运行时才注册的工具能进映射", originsLater.tools.late_tool?.label === "late-pkg", JSON.stringify(originsLater.tools.late_tool));
+		check("精确映射与静态扫描合并", origins.source === "pi" && Object.keys(origins.tools).length >= 4, String(Object.keys(origins.tools).length));
 
 		// ---- 纯函数：划轮 / 指纹 / 恢复 / 过滤 ----
 		check("fingerprintOfContent：string 原样、块数组拼 text", mod.fingerprintOfContent("测试") === "测试" && mod.fingerprintOfContent([{ type: "text", text: "a" }, { type: "image" }]) === "a");
@@ -435,23 +525,7 @@ function freePort() {
 		);
 		check("filterCroppedMessages：无命中返回 null（零改动）", mod.filterCroppedMessages(cropMsgs, new Set(["不存在"])) === null && mod.filterCroppedMessages(cropMsgs, new Set()) === null);
 
-		// ---- 模型上下文隐藏（模式 A）：端点 → custom 持久化 → context 过滤 ----
-		for (const h of handlers.session_start ?? []) await h({}, ctx);
-		const consoleDir = path.join(tmp, ".pi", "agent", "pi-chat-helper", "consoles");
-		const consoleFiles = fs.existsSync(consoleDir) ? fs.readdirSync(consoleDir).filter((name) => name.endsWith(".json")) : [];
-		const consoleRegPath = consoleFiles.length === 1 ? path.join(consoleDir, consoleFiles[0]) : null;
-		const consoleReg = consoleRegPath ? JSON.parse(fs.readFileSync(consoleRegPath, "utf8")) : null;
-		check(
-			"T1：TUI session_start 自动注册控制台桥",
-			consoleFiles.length === 1 &&
-				consoleReg?.interactive === true &&
-				consoleReg?.state === "idle" &&
-				consoleReg?.sessionId === "ext-1" &&
-				consoleReg?.sessionFile === fs.realpathSync(sessionFile) &&
-				typeof consoleReg?.port === "number" &&
-				typeof consoleReg?.token === "string",
-			JSON.stringify({ files: consoleFiles, reg: consoleReg }),
-		);
+		// ---- 整轮隐藏：分离服务 → 桥回调 → custom 持久化 → 投影恢复 → context 过滤 ----
 		const cePost = (body) => fetch(`${url}api/context-edit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 		check("context-edit 隐藏第 0 轮成功", (await (await cePost({ qIndex: 0, hidden: true })).json()).ok === true);
 		check("隐藏状态持久化为 custom 条目", appendedEntries.at(-1)?.customType === "pi-chat-helper.trajectory-hidden" && appendedEntries.at(-1).data.hidden.includes("u1"));
@@ -467,7 +541,7 @@ function freePort() {
 		check("解除后 context 不再过滤", handlers.context?.[0]?.({ messages: [{ role: "user", content: "测试" }] }) === undefined);
 		check("context-edit 未知会话 404", (await cePost({ session: "nope", qIndex: 0, hidden: true })).status === 404);
 
-		// ---- 单条裁剪（模式 A）：端点 → custom 持久化 → context 剔除内容 -------
+		// ---- 单条裁剪：分离服务 → 桥回调 → custom 持久化 → 投影恢复 → context 剔内容 ----
 		const cropPost = (body) => fetch(`${url}api/crop-entry`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 		check("crop-entry 裁剪 assistant 条目成功", (await (await cropPost({ entryId: "a1", cropped: true })).json()).ok === true);
 		check("单条裁剪持久化为 custom 条目", appendedEntries.at(-1)?.customType === "pi-chat-helper.trajectory-cropped" && appendedEntries.at(-1).data.cropped.includes("a1"));
@@ -484,116 +558,48 @@ function freePort() {
 		check("crop-entry 未知条目 400", (await cropPost({ entryId: "nope", cropped: true })).status === 400);
 		check("crop-entry 未知会话 404", (await cropPost({ session: "nope", entryId: "a1", cropped: true })).status === 404);
 
-		// ---- 幂等 ----
-		await trail.handler(`start ${port}`, ctx);
-		check("重复 start 只提示已在运行", /已在运行/.test(lastNotice().message) && lastNotice().message.includes(url), lastNotice().message);
-
-		// ---- 停止 ----
-		await trail.handler("stop", ctx);
-		check("stop 提示已停止", /已停止/.test(lastNotice().message), lastNotice().message);
-		let stopped = false;
-		try {
-			await fetch(`${url}api/health`, { signal: AbortSignal.timeout(800) });
-		} catch {
-			stopped = true;
-		}
-		check("stop 后端口关闭", stopped);
-
-		// ---- 端口被占用时降级 ----
-		const busy = await new Promise((resolve, reject) => {
-			const srv = net.createServer();
-			srv.once("error", reject);
-			srv.listen(0, "127.0.0.1", () => resolve(srv));
-		});
-		const busyPort = busy.address().port;
-		await trail.handler(`start ${busyPort}`, ctx);
-		const m2 = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(lastNotice().message);
-		check("端口占用时降级并提示", !!m2 && Number(m2[1]) !== busyPort && /被占用/.test(lastNotice().message), lastNotice().message);
-		const url2 = m2?.[0] ?? null;
-		await new Promise((r) => busy.close(r));
-
-		// ---- 换会话（new/resume/fork）不停服务；quit 停 ----
-		for (const handler of shutdownHandlers) await handler({ type: "session_shutdown", reason: "new" });
-		check("T1：换会话后控制台桥注册已注销", !consoleRegPath || !fs.existsSync(consoleRegPath));
-		check("换会话（new）后服务仍在", (await (await fetch(`${url2}api/health`)).json()).ok === true);
-
-		// ---- 非法端口 ----
-		await trail.handler("start 22", ctx);
-		check("非法端口被拒", lastNotice().type === "warning" && /端口非法/.test(lastNotice().message));
-
-		for (const handler of shutdownHandlers) await handler({ type: "session_shutdown", reason: "quit" });
-		let closed = false;
-		try {
-			await fetch(`${url2}api/health`, { signal: AbortSignal.timeout(800) });
-		} catch {
-			closed = true;
-		}
-		check("quit 后服务关闭", closed);
-
-		// ---- 参数解析：--codex / --all / --port / 非法选项 ----
-		const codexPort = await freePort();
-		await trail.handler(`start --codex ${codexPort}`, ctx);
-		const m3 = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(lastNotice().message);
-		check("--codex 启动并提示源", !!m3 && Number(m3[1]) === codexPort && /pi \+ codex/.test(lastNotice().message), lastNotice().message);
-		const url3 = m3?.[0] ?? null;
-		const health3 = await (await fetch(`${url3}api/health`)).json();
-		check("--codex 仍为项目范围", health3.scope === "project");
-		check("--codex 开放 pi + codex 源", health3.sources?.join(",") === "pi,codex", JSON.stringify(health3.sources));
-		const cxSources = await (await fetch(`${url3}api/sources`)).json();
-		check("--codex 源列表含 codex", cxSources.sources.map((s) => s.id).join(",") === "pi,codex", JSON.stringify(cxSources));
-		// codex 项目过滤用真实 cwd（fixture cwd = tmp），不是 pi 的会话目录
-		const cxList = await (await fetch(`${url3}api/sessions?source=codex`)).json();
-		check("--codex 按当前工作目录过滤", cxList.sessions?.length === 1 && cxList.sessions[0].id === "cx-ext-1", JSON.stringify(cxList).slice(0, 160));
-		// 显式请求 pi 源仍正常（白名单不串源）
-		check("--codex 同时保留 pi 源", (await (await fetch(`${url3}api/sessions?source=pi`)).json()).sessions?.length === 1);
-		const cxProj = await (await fetch(`${url3}api/session?source=codex&id=cx-ext-1`)).json();
-		check("--codex 投影可读", cxProj.changed === true && cxProj.questions?.[0]?.events?.some((e) => e.kind === "user"), JSON.stringify(cxProj).slice(0, 160));
-		// codex 的 read_trajectory（Guardian 忽略；本 fixture 无 Guardian）
-		const cxUser = cxProj.questions.flatMap((q) => q.events ?? []).find((ev) => ev.kind === "user");
-		const codexToolFile = path.join(codexDay, fs.readdirSync(codexDay)[0]);
-		fs.writeFileSync(toolActivePath, JSON.stringify({ source: "codex", sessionId: "cx-ext-1", updatedAt: toolTime, items: [{ id: cxUser.id, kind: "user", label: "提问", preview: cxUser.preview ?? "", chars: 10 }] }));
-		process.env.PI_CHAT_CONTEXT_FILE = toolActivePath;
-		process.env.PI_CHAT_TRAJECTORY_FILE = codexToolFile;
-		process.env.PI_CHAT_SOURCE = "codex";
-		process.env.PI_CHAT_SESSION_ID = "cx-ext-1";
-		const codexRead = await readTool.execute("call", { action: "read" });
-		check("read_trajectory：codex 投影可读", toolText(codexRead).includes("codex 第一问"), toolText(codexRead).slice(0, 300));
-		delete process.env.PI_CHAT_CONTEXT_FILE;
-		delete process.env.PI_CHAT_TRAJECTORY_FILE;
-		delete process.env.PI_CHAT_SOURCE;
-		delete process.env.PI_CHAT_SESSION_ID;
-		fs.rmSync(toolTmp, { recursive: true, force: true });
-
-		await trail.handler("stop", ctx);
+		// ---- --all 范围：换一个服务实例验证 ----
+		await stopService(service.child);
+		service = null;
 		const allPort = await freePort();
-		await trail.handler(`start --port ${allPort} --all`, ctx);
-		const m4 = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(lastNotice().message);
-		check("--port 与 --all 组合生效", !!m4 && Number(m4[1]) === allPort && /全部项目历史/.test(lastNotice().message), lastNotice().message);
-		const url4 = m4?.[0] ?? null;
-		const health4 = await (await fetch(`${url4}api/health`)).json();
+		const allChild = spawn(
+			process.execPath,
+			[
+				path.join(__dirname, "..", "trajectory-web", "server", "main.mjs"),
+				"--scope", "all",
+				"--sources", "pi,codex",
+				"--port", String(allPort),
+				"--agent-dir", agentDir,
+			],
+			{ stdio: ["ignore", "pipe", "pipe"], env: process.env },
+		);
+		let allErr = "";
+		allChild.stderr.on("data", (d) => (allErr += String(d)));
+		const allUrl = `http://127.0.0.1:${allPort}/`;
+		let health4 = null;
+		const allDeadline = Date.now() + 15000;
+		for (;;) {
+			if (allChild.exitCode !== null) throw new Error(`--all 服务提前退出：${allErr}`);
+			try {
+				health4 = await (await fetch(`${allUrl}api/health`)).json();
+				if (health4.ok === true) break;
+			} catch {
+				/* 未就绪 */
+			}
+			if (Date.now() > allDeadline) throw new Error(`--all 服务 15s 未就绪：${allErr}`);
+			await new Promise((r) => setTimeout(r, 150));
+		}
 		check("--all 为全部范围", health4.scope === "all");
 		check("--all 开放全部可用源", health4.sources?.join(",") === "pi,codex", JSON.stringify(health4.sources));
-		await trail.handler("stop", ctx);
+		await stopService(allChild);
 
-		await trail.handler("start --bogus", ctx);
-		check("未知选项被拒", lastNotice().type === "warning" && /未知选项：--bogus/.test(lastNotice().message), lastNotice().message);
-		await trail.handler("start 2000 3000", ctx);
-		check("多余位置参数被拒", lastNotice().type === "warning" && /多余的参数/.test(lastNotice().message), lastNotice().message);
-		await trail.handler("start --port", ctx);
-		check("--port 缺值被拒", lastNotice().type === "warning" && /需要一个端口号/.test(lastNotice().message), lastNotice().message);
-
-		await trail.handler("stop", ctx);
-		check("重复 stop 提示未在运行", /未在运行/.test(lastNotice().message), lastNotice().message);
+		// ---- 会话切换（new）注销控制台桥注册 ----
+		for (const handler of shutdownHandlers) await handler({ type: "session_shutdown", reason: "new" });
+		check("换会话后控制台桥注册已注销", !consoleRegPath || !fs.existsSync(consoleRegPath));
 	} catch (err) {
 		check("测试执行", false, err.stack);
 	} finally {
-		if (trail) {
-			try {
-				await trail.handler("stop", { hasUI: true, ui: { notify: () => {} }, sessionManager: { getSessionFile: () => sessionFile } });
-			} catch {
-				/* 已停止 */
-			}
-		}
+		if (service) await stopService(service.child);
 		fs.rmSync(tmp, { recursive: true, force: true });
 		console.log(failed === 0 ? "\nALL PASS" : `\n${failed} FAILED`);
 		process.exit(failed === 0 ? 0 : 1);

@@ -95,29 +95,21 @@ pi -e git:github.com/zhubblego/pi-chat-helper
 **２．浏览器里看会话轨迹**
 
 ```text
-/deepseek-trail start               # 默认 127.0.0.1:7717，当前项目全部会话（端口占用自动降级并提示）
-/deepseek-trail start --codex       # 当前项目：pi + Codex（codex 按当前工作目录过滤）
-/deepseek-trail start --all         # 全部项目历史 + 全部可用轨迹源
-/deepseek-trail start --port 7799   # 端口可与上面两个开关任意组合
-/deepseek-trail stop                # 停止服务
+/chat-helper start               # 默认 127.0.0.1:7788，全部项目历史 + 全部可用轨迹源
+/chat-helper start 7799          # 指定端口（已起实例会先停再起，保证只有一个后台）
+/chat-helper status              # 查看运行中服务的地址与 pid
+/chat-helper stop                # 停止服务
 ```
 
-也可以脱离 pi 跑独立服务，观察**全部 pi 历史**与运行中会话（按项目分组、live 徽标），以及本机 **Codex 历史**：
+服务是独立后台进程（TUI 退出不死，跨项目看全部历史）；裁剪/工具归属/聚焦/转发经控制台桥回调到活着的 pi TUI。也可以直接跑：
 
 ```bash
-npm run dev        # 默认 http://127.0.0.1:7788
-# 等价：node trajectory-web/server/main.mjs --scope all --port 7788
+npm run dev        # 等价：node trajectory-web/server/main.mjs --scope all --port 7788
 ```
 
-## 两种启动模式
+## 服务承载
 
-|  | 模式 A（pi 插件） | 模式 B（独立 web server） |
-|---|---|---|
-| 启动 | pi 内执行 `/deepseek-trail start [端口] [--codex] [--all]` | `npm run dev`（默认 7788） |
-| 范围 | 缺省当前项目的全部会话；`--all` 同模式 B（全部历史） | 全部 pi 历史 + 运行中的会话（按项目分组） |
-| 轨迹源 | 缺省只开放 pi；`--codex` 加 Codex，`--all` 全部可用源 | 列出宿主机上全部可用 agent（pi、Codex…） |
-| 生命周期 | 绑定本 pi 实例，退出即停 | 独立常驻，与 pi 无关 |
-| 实现 | 进程内 HTTP 服务 | 独立 node 进程 |
+唯一入口是 `/chat-helper`（原 `/deepseek-trail` 进程内模式已退役）：spawn 独立后台进程（`main.mjs --scope all`，detached），默认端口 7788，TUI 退出不牵连；`start` 先停后起（探针确认的旧实例全停掉再拉新，含 `npm run dev` 起的），保证只有一个后台。裁剪/上下文编辑、工具归属、会话聚焦与控制台转发都经桥回调到活着的 pi TUI（心跳 15s TTL）。
 
 ## 轨迹源
 
@@ -141,7 +133,7 @@ npm run dev        # 默认 http://127.0.0.1:7788
 git clone git:github.com/zhubblego/pi-chat-helper
 cd pi-chat-helper
 
-# 开发加载（根 index.ts 是聚合入口，注册 /questions 与 /deepseek-trail）
+# 开发加载（根 index.ts 是聚合入口，注册 /questions 与 /chat-helper）
 pi -e .
 pi -ne -e .        # 只加载本仓库开发版，不叠加其它已装扩展
 ```

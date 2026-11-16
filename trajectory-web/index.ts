@@ -1,21 +1,19 @@
 /**
- * trajectory-web — 轨迹观察服务（模式 A：绑定当前 pi 实例）。
+ * trajectory-web — 轨迹观察扩展（TUI 侧）。
  *
- * `/deepseek-trail start [端口] [--codex] [--all]`：在 pi 进程内启动本地 web 服务
- *   （默认 127.0.0.1:7717，端口被占用自动改用随机端口）：
- *   - 无选项：当前项目的全部 pi 会话（默认选中当前会话）。
- *   - `--codex`：范围不变，同时开放 Codex 轨迹源（`~/.codex/sessions`，按当前工作目录过滤）。
- *   - `--all`：观察全部 pi 历史与会话 + 宿主机上全部可用轨迹源（等价模式 B 的范围）。
- *   页面左侧会话栏可切换会话，运行中的会话自动刷新；服务随本 pi 实例退出而停止（绑定语义）。
- * `/deepseek-trail stop`：停止服务。
+ * 服务入口只有分离模式：`/chat-helper start [端口] | stop | status` 拉起独立后台
+ * （main.mjs，detached，TUI 退出不死；start 先停后起保证只有一个后台），默认端口 7788。
+ * 原 `/deepseek-trail`（进程内服务）已退役（P4）。
  *
- * 模式 B（不绑 pi、可常驻）由独立入口提供：`npm run dev`。
+ * 本文件保留的 TUI 侧职责：
+ *   - console-bridge：注册本 TUI 控制台（心跳），向分离服务提供裁剪回调（/crop）、
+ *     工具归属（/tool-origins）、转发与聚焦信号；
+ *   - 模型上下文裁剪：custom 条目持久化 + context 事件过滤（每次 LLM 调用前剔轮/剔条目）；
+ *   - 会话切换时恢复裁剪状态并刷新桥注册。
  *
  * 设计：
- *   - 只读会话 JSONL，不写回会话；仅监听回环地址。
- *   - 服务句柄挂在 globalThis：pi 换会话（new/resume/fork）会重建扩展 runtime，
- *     句柄要能跨 runtime 复用，服务继续存活；只在 quit/reload 时关闭避免泄漏。
- *   - 端口占用时降级为系统分配端口，并把实际 URL 提示给用户。
+ *   - 裁剪状态挂在 globalThis：pi 换会话（new/resume/fork）会重建扩展 runtime，
+ *     指纹集合要跨 runtime 复用；桥注册随心跳续期，退出时注销。
  *
  * 部署（本仓库是源码主本）：
  *   cp -r trajectory-web ~/.pi/agent/extensions/     # 目录即扩展（index.ts 为入口）
@@ -23,10 +21,9 @@
  *   pi -ne -e .                                      # 仓库根聚合入口（见 ../index.ts）
  *   pi -e ./trajectory-web/index.ts
  */
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve as resolvePath } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join, resolve as resolvePath } from "node:path";
 import { createConsoleBridge } from "./server/console-bridge.mjs";
 import { registerChatHelperCommand } from "./service-command";
 // 裁剪纯函数单一实现（与服务端共用）：这里 re-export 维持对外 API 不变。
@@ -53,69 +50,8 @@ export {
 	userEntryIdOfQIndex,
 } from "./server/crop-state.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const WEB_DIR = join(HERE, "web");
 /** pi agent 目录：尊重 PI_CODING_AGENT_DIR（与 pi 自身一致）。 */
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ? resolvePath(process.env.PI_CODING_AGENT_DIR) : join(homedir(), ".pi", "agent");
-/** 对话目录（pi session 文件 + sidecar）。 */
-const CHAT_DIR = join(AGENT_DIR, "pi-chat-helper", "chats");
-
-const COMMAND_NAME = "deepseek-trail";
-const DEFAULT_PORT = 7717;
-const USAGE = `用法：/${COMMAND_NAME} start [端口] [--codex] [--all]（默认 ${DEFAULT_PORT}）| /${COMMAND_NAME} stop`;
-
-/** start 的参数：端口 + 范围（--all 全部历史）+ 源白名单（--codex 放开 Codex 源）。 */
-interface StartOptions {
-	port: number;
-	scope: "project" | "all";
-	sources?: string[];
-}
-
-/**
- * 解析 `start [端口] [--codex] [--all] [--port <n>]`。
- * 端口可用位置参数（向后兼容）或 --port；--all 隐含全部源，与 --codex 同时给时以 --all 为准。
- */
-function parseStartOptions(args: string[]): { options?: StartOptions; error?: string } {
-	let portText: string | undefined;
-	let codex = false;
-	let all = false;
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (arg === "--codex") {
-			codex = true;
-			continue;
-		}
-		if (arg === "--all") {
-			all = true;
-			continue;
-		}
-		if (arg === "--port" || arg.startsWith("--port=")) {
-			const value = arg === "--port" ? args[++i] : arg.slice("--port=".length);
-			if (!value) return { error: "--port 需要一个端口号" };
-			portText = value;
-			continue;
-		}
-		if (arg.startsWith("-")) return { error: `未知选项：${arg}` };
-		if (portText !== undefined) return { error: `多余的参数：${arg}` };
-		portText = arg;
-	}
-	let port = DEFAULT_PORT;
-	if (portText !== undefined) {
-		const n = Number(portText);
-		if (!Number.isInteger(n) || n < 1024 || n > 65535) return { error: `端口非法：${portText}（需 1024–65535 的整数）` };
-		port = n;
-	}
-	if (all) return { options: { port, scope: "all" } };
-	return { options: { port, scope: "project", sources: codex ? ["pi", "codex"] : undefined } };
-}
-
-type Notice = (message: string, type?: "info" | "warning" | "error") => void;
-
-interface ServerHandle {
-	port: number;
-	url: string;
-	close: () => Promise<void>;
-}
 
 // ---------------------------------------------------------------------------
 // 模型上下文裁剪（轨迹页剪刀联动）：custom 条目 / context_edit 持久化 + context 事件过滤
@@ -175,8 +111,7 @@ function toolOriginsFromPi(pi: ExtensionAPI): Record<string, ToolOriginEntry> {
 }
 
 interface GlobalSlot {
-	handle: ServerHandle | null;
-	/** 最新 runtime（session_start 时刷新）：server 回调经它拿当前 ctx，跨会话不失效 */
+	/** 最新 runtime（session_start 时刷新）：裁剪回调与桥经它拿当前 ctx，跨会话不失效 */
 	runtime: { pi: ExtensionAPI; ctx: ExtensionContext } | null;
 	/** 整轮裁剪的轮（轮首 user entry id）与其内容指纹；随会话重置 */
 	hiddenUserIds: Set<string>;
@@ -195,7 +130,6 @@ function slot(): GlobalSlot {
 	const g = globalThis as unknown as Record<symbol, unknown>;
 	if (!g[GLOBAL_KEY])
 		g[GLOBAL_KEY] = {
-			handle: null,
 			runtime: null,
 			hiddenUserIds: new Set(),
 			hiddenFingerprints: new Set(),
@@ -203,13 +137,6 @@ function slot(): GlobalSlot {
 			croppedFingerprints: new Set(),
 		};
 	return g[GLOBAL_KEY] as GlobalSlot;
-}
-
-async function closeSlot(): Promise<void> {
-	const existing = slot().handle;
-	if (!existing) return;
-	slot().handle = null;
-	await existing.close();
 }
 
 /** 全量重建裁剪集的内容指纹（context 事件按指纹过滤 messages；集合小，重建即可）。 */
@@ -229,51 +156,7 @@ function syncFingerprints(s: GlobalSlot, ctx: ExtensionContext): void {
 	}
 }
 
-/** 进程内启动；端口占用时降级为系统分配端口（port 0）。 */
-async function startInProcess(
-	options: StartOptions,
-	sessionFile: string,
-	projectPath: string | undefined,
-	toolOrigins: () => Record<string, ToolOriginEntry>,
-	hooks: {
-		onContextEdit: (req: { sessionFile: string; qIndex: number; hidden: boolean }) => Promise<void>;
-		getContextHidden: () => { sessionFile: string; ids: string[] } | null;
-		onCropEntry: (req: { sessionFile: string; entryId: string; cropped: boolean }) => Promise<void>;
-		getCropState: () => { sessionFile: string; ids: string[] } | null;
-	},
-): Promise<ServerHandle> {
-	const { createTrajectoryServer } = await import("./server/app.mjs");
-	const base = {
-		scope: options.scope,
-		sessionFile,
-		projectPath,
-		sources: options.sources,
-		webDir: WEB_DIR,
-		host: "127.0.0.1",
-		toolOrigins,
-		agentDir: AGENT_DIR,
-		// 对话：子进程 pi；默认目录在 agentDir 下，避免落入 sessions
-		chat: true,
-		chatDir: CHAT_DIR,
-		hostEntry: process.argv[1],
-		hostExecPath: process.execPath,
-		onContextEdit: hooks.onContextEdit,
-		getContextHidden: hooks.getContextHidden,
-		onCropEntry: hooks.onCropEntry,
-		getCropState: hooks.getCropState,
-	};
-	const port = options.port;
-	try {
-		return await createTrajectoryServer({ ...base, port });
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException)?.code === "EADDRINUSE" && port !== 0) {
-			return await createTrajectoryServer({ ...base, port: 0 });
-		}
-		throw err;
-	}
-}
-
-/** 隐藏轮回调实现：经 slot().runtime 动态取最新会话的 ctx（服务跨 runtime 存活，闭包里的 ctx 会失效）。
+/** 隐藏轮回调实现：经 slot().runtime 动态取最新会话的 ctx（跨会话不失效，闭包里的 ctx 会过期）。
  * 实现是 custom 条目持久化（pi 落盘，重启可恢复）+ context 事件过滤（下次提问生效）。 */
 async function hideRoundOp({ sessionFile: file, qIndex, hidden }: { sessionFile: string; qIndex: number; hidden: boolean }): Promise<void> {
 	const rt = slot().runtime;
@@ -305,69 +188,6 @@ async function cropEntryOp({ sessionFile: file, entryId, cropped }: { sessionFil
 	rt.pi.appendEntry(CROPPED_CUSTOM_TYPE, { cropped: [...s.croppedEntryIds] });
 }
 
-async function runStart(rawArgs: string[], ctx: ExtensionCommandContext, pi: ExtensionAPI, notify: Notice): Promise<void> {
-	const parsed = parseStartOptions(rawArgs);
-	if (parsed.error) {
-		notify(`${parsed.error}；${USAGE}`, "warning");
-		return;
-	}
-	// parseStartOptions 保证 options 与 error 二选一
-	const options = parsed.options as StartOptions;
-
-	const existing = slot().handle;
-	if (existing) {
-		notify(`轨迹服务已在运行：${existing.url}`);
-		return;
-	}
-
-	const sessionFile = ctx.sessionManager.getSessionFile();
-	if (!sessionFile) {
-		notify("当前会话没有落盘文件，无法观察轨迹（内存会话不支持）", "error");
-		return;
-	}
-
-	// codex 源按真实工作目录过滤；老版本 pi 或测试替身可能缺 getCwd，缺失时退回不过滤。
-	const getCwd = (ctx.sessionManager as { getCwd?: () => string }).getCwd;
-	const projectPath = options.scope === "project" && typeof getCwd === "function" ? getCwd.call(ctx.sessionManager) : undefined;
-
-	// 裁剪回调实现已提升为模块级（hideRoundOp/cropEntryOp）：hooks 与 console-bridge 的 cropOps 共用
-	const hooks = {
-		onContextEdit: hideRoundOp,
-		onCropEntry: cropEntryOp,
-		getContextHidden: (): { sessionFile: string; ids: string[] } | null => {
-			const rt = slot().runtime;
-			const current = rt?.ctx.sessionManager.getSessionFile();
-			return current ? { sessionFile: current, ids: [...slot().hiddenUserIds] } : null;
-		},
-		// 单条裁剪回调：与整轮裁剪同一套校验（只能改当前 pi 会话），状态存自己的 custom 条目。
-		getCropState: (): { sessionFile: string; ids: string[] } | null => {
-			const rt = slot().runtime;
-			const current = rt?.ctx.sessionManager.getSessionFile();
-			return current ? { sessionFile: current, ids: [...slot().croppedEntryIds] } : null;
-		},
-	};
-
-	try {
-		const handle = await startInProcess(options, sessionFile, projectPath, () => toolOriginsFromPi(pi), hooks);
-		slot().handle = handle;
-		const note = handle.port === options.port ? "" : `（端口 ${options.port} 被占用，改用 ${handle.port}）`;
-		const scopeText = options.scope === "all" ? "全部项目历史 + 全部可用轨迹源" : "当前项目的全部会话";
-		const sourceText = options.sources?.length ? `（轨迹源：${options.sources.join(" + ")}）` : "";
-		notify(`轨迹服务已启动：${handle.url}${note}\n范围：${scopeText}${sourceText}；随本 pi 实例退出而停止`);
-	} catch (err) {
-		notify(`轨迹服务启动失败：${(err as Error).message}`, "error");
-	}
-}
-
-async function runStop(notify: Notice): Promise<void> {
-	if (!slot().handle) {
-		notify("轨迹服务未在运行");
-		return;
-	}
-	await closeSlot();
-	notify("轨迹服务已停止");
-}
-
 export default function (pi: ExtensionAPI) {
 	const consoleBridge = createConsoleBridge({
 		pi,
@@ -383,45 +203,14 @@ export default function (pi: ExtensionAPI) {
 		toolOrigins: () => toolOriginsFromPi(pi),
 	});
 
-	// 分离服务命令（P1）：spawn 独立进程，与本命令（/deepseek-trail 进程内模式）并存；
-	// 调测 ok 后 /deepseek-trail 退役，由 /chat-helper 成为唯一入口。
+	// 分离服务命令（唯一入口）：spawn 独立进程（main.mjs --scope all），TUI 退出不死；
+	// 裁剪/工具归属/聚焦/转发均经桥回调到本 TUI（/deepseek-trail 进程内模式已退役）。
 	registerChatHelperCommand(pi);
 
-	pi.registerCommand(COMMAND_NAME, {
-		description: `轨迹观察服务（绑定本 pi 实例）：start [端口] [--codex] [--all] 启动（默认 ${DEFAULT_PORT}），stop 停止`,
-		getArgumentCompletions: (prefix) => {
-			const items = [
-				{ value: "start", label: "start", description: "启动轨迹观察 web 服务（当前项目的 pi 会话）" },
-				{ value: "start --codex", label: "start --codex", description: "当前项目 + Codex 轨迹源" },
-				{ value: "start --all", label: "start --all", description: "全部项目历史 + 全部可用轨迹源" },
-				{ value: "stop", label: "stop", description: "停止服务" },
-			];
-			const p = (prefix ?? "").trim();
-			return p ? items.filter((item) => item.value.startsWith(p)) : items;
-		},
-		handler: async (args, ctx) => {
-			const notify: Notice = (message, type = "info") => {
-				if (ctx.hasUI) ctx.ui.notify(message, type);
-				else console.error(`[trajectory-web] ${message}`);
-			};
-			const [subcommand, ...rest] = (args ?? "").trim().split(/\s+/).filter(Boolean);
-			if (subcommand === "start") {
-				await runStart(rest, ctx, pi, notify);
-				return;
-			}
-			if (subcommand === "stop") {
-				await runStop(notify);
-				return;
-			}
-			notify(subcommand ? `未知子命令：${subcommand}；${USAGE}` : USAGE, subcommand ? "warning" : "info");
-		},
-	});
-
-	// 会话切换（new/resume/fork）会重建扩展 runtime 但不该停服务；
-	// 退出与 reload 时关闭，避免端口/句柄泄漏（reload 后新代码重新 start）。
-	pi.on("session_shutdown", async (event) => {
+	// 会话切换（new/resume/fork）会重建扩展 runtime：注销桥注册，新 runtime 的
+	// session_start 会重新注册；分离服务不受影响，继续存活。
+	pi.on("session_shutdown", async () => {
 		await consoleBridge.close();
-		if (event.reason === "quit" || event.reason === "reload") await closeSlot();
 	});
 
 	pi.on("agent_start", () => consoleBridge.setState("working"));

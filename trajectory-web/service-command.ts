@@ -1,11 +1,9 @@
 /**
- * service-command.ts — `/chat-helper start|stop|status`：分离服务的 TUI 命令入口（P1）。
+ * service-command.ts — `/chat-helper start|stop|status`：分离服务的 TUI 命令入口。
  *
- * 与 /deepseek-trail 并存：
- *   - /deepseek-trail：进程内服务（绑定本 pi 实例，随 TUI 退出），裁剪走进程内 hooks；
- *   - /chat-helper：spawn 分离进程（main.mjs --scope all，detached，TUI 退出不死），
- *     探针 /api/service-info 防重复＋可收编 npm run dev 起的实例；默认端口 7788。
- * 迁移完成（调测 ok）后 /deepseek-trail 退役，本命令成为唯一入口。
+ * 唯一服务入口（原 /deepseek-trail 进程内模式已退役，P4）：
+ *   - spawn 分离进程（main.mjs --scope all，detached，TUI 退出不死），默认端口 7788；
+ *   - start 先停后起：探针确认的旧实例（含 npm run dev 起的）全停掉再拉新，保证只有一个后台。
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { homedir } from "node:os";
