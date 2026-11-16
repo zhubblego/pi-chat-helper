@@ -502,7 +502,9 @@ const check = (label, cond, extra = "") => {
 		sortSessionsByConsole(csSessions.slice(0, 3), stateOf).map((s) => s.id).join(",") === "a3,a2,a1",
 		sortSessionsByConsole(csSessions.slice(0, 3), stateOf).map((s) => s.id).join(","),
 	);
-	const csGroups = sortGroupsByConsole(groupSessions(csSessions), stateOf);
+	// 目录状态列表（与 app.js 同口径）：由会话换算成 working/idle 数组
+	const groupStates = (stateOfFn) => (group) => group.sessions.map(stateOfFn).filter(Boolean);
+	const csGroups = sortGroupsByConsole(groupSessions(csSessions), groupStates(stateOf));
 	check(
 		"目录排序：有控制台的目录排前（含活跃对话的更前）",
 		csGroups[0].key === "/a" && csGroups[1].key === "/b",
@@ -513,7 +515,7 @@ const check = (label, cond, extra = "") => {
 			{ id: "x1", projectPath: "/x", modified: 5 },
 			{ id: "y1", projectPath: "/y", modified: 50 },
 		]),
-		(s) => (s.id === "x1" ? "idle" : null),
+		groupStates((s) => (s.id === "x1" ? "idle" : null)),
 	);
 	check("目录排序：只有 idle 控制台也优先于更新的无控制台目录", csGroupsIdle[0].key === "/x", JSON.stringify(csGroupsIdle.map((g) => g.key)));
 	const csGroupsQuiet = sortGroupsByConsole(
@@ -521,7 +523,7 @@ const check = (label, cond, extra = "") => {
 			{ id: "p1", projectPath: "/p", modified: 10 },
 			{ id: "q1", projectPath: "/q", modified: 20 },
 		]),
-		() => null,
+		() => [],
 	);
 	check("目录排序：同档（都无控制台）按组内最新时间倒序", csGroupsQuiet[0].key === "/q", JSON.stringify(csGroupsQuiet.map((g) => g.key)));
 	// ---- Agent 派生树（codex） ----
@@ -749,9 +751,10 @@ const check = (label, cond, extra = "") => {
 	check(
 		"侧栏目录头：控制台标记按座统计，实心（对话中）与空心（空闲）可同时出现",
 		appSource.includes("function consoleStateOf") &&
-			appSource.includes("sortGroupsByConsole(groupSessions(sessions), consoleStateOf)") &&
+			appSource.includes("sortGroupsByConsole(groupSessions(sessions), statesOf)") &&
 			appSource.includes("sortSessionsByConsole(group.sessions, consoleStateOf)") &&
 			appSource.includes("state.consoleCounts.get(`") &&
+			appSource.includes("extraByProject") &&
 			appSource.includes('counts.working') &&
 			appSource.includes('counts.idle') &&
 			appSource.includes('class: "project-console is-working"') &&

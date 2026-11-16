@@ -400,8 +400,8 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 			JSON.stringify(pub),
 		);
 		check(
-			"registry：public 字段完整",
-			pub.every((item) => typeof item.sessionId === "string" && typeof item.pid === "number" && (item.state === "idle" || item.state === "working") && typeof item.heartbeatAt === "string"),
+			"registry：public 字段完整（含 projectPath，供未落盘新会话归组）",
+			pub.every((item) => typeof item.sessionId === "string" && typeof item.pid === "number" && (item.state === "idle" || item.state === "working") && typeof item.heartbeatAt === "string" && typeof item.projectPath === "string"),
 			JSON.stringify(pub),
 		);
 		const matchedA = registry.matchConsole(records, sessionA);

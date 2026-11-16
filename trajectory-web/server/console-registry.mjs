@@ -90,7 +90,10 @@ export function readConsoles(options = {}) {
 	return records;
 }
 
-/** 公开投影：绝不返回 token/port/sessionFile/cwd。 */
+/**
+ * 公开投影：绝不返回 token/port/sessionFile；projectPath（= 注册时的 cwd）仅用于侧栏按目录归属，
+ * 会话列表本来就公开 projectPath，不引入新信息。
+ */
 export function publicConsoles(records) {
 	if (!Array.isArray(records)) return [];
 	return records.map((record) => ({
@@ -100,6 +103,8 @@ export function publicConsoles(records) {
 		interactive: record.interactive === true,
 		heartbeatAt: record.heartbeatAt,
 		startedAt: record.startedAt,
+		// 新 TUI 首条消息前会话文件未落盘、进不了会话列表：靠它把控制台归到同目录分组
+		projectPath: record.cwd ?? null,
 	}));
 }
 

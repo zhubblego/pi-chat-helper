@@ -342,15 +342,16 @@ export function sortSessionsByConsole(sessions, consoleStateOf) {
 
 /**
  * 分组排序：目录中有控制台的排前；同有控制台时，含活跃对话的排前；
- * 同档按组内最新 modified 倒序。
+ * 同档按组内最新 modified 倒序。consoleStatesOf(group) 返回该目录的控制台状态数组
+ * （"working" | "idle"）——由调用方决定怎么算（会话级状态∪尚未落盘的 新控制台）。
  */
-export function sortGroupsByConsole(groups, consoleStateOf) {
+export function sortGroupsByConsole(groups, consoleStatesOf) {
 	const ranked = (groups ?? []).map((group) => {
-		const states = (group.sessions ?? []).map((s) => consolePriority(s, consoleStateOf));
+		const states = typeof consoleStatesOf === "function" ? (consoleStatesOf(group) ?? []) : [];
 		return {
 			group,
-			withConsole: states.some((n) => n > 0) ? 1 : 0,
-			active: states.includes(2) ? 1 : 0,
+			withConsole: states.length > 0 ? 1 : 0,
+			active: states.includes("working") ? 1 : 0,
 			latest: Math.max(0, ...(group.sessions ?? []).map((s) => s.modified ?? 0)),
 		};
 	});

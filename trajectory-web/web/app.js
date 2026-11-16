@@ -132,6 +132,8 @@ const state = {
 	consoles: new Map(),
 	// 每会话的控制台计数（同一会话可能多座）：{ working, idle }，目录头标记用
 	consoleCounts: new Map(),
+	// 控制台原始列表（当前源）：未落盘新会话靠 projectPath 归到目录分组
+	consoleRecords: [],
 	consolesSource: null,
 	consolesKey: "",
 	pollingConsoles: false,
@@ -576,20 +578,38 @@ function renderSessions() {
 	el("source-session-count").textContent = String(sessions.length);
 	const nodes = [];
 	if (state.scope === "all") {
+		// 新 TUI 首条消息前会话文件未落盘、进不了会话列表：控制台按 projectPath 归到同目录分组，
+		// 否则新开一座控制台要等发出第一条消息才能在目录头上看到 +1
+		const knownIds = new Set(state.sessions.map((s) => s.id));
+		const extraByProject = new Map();
+		for (const rec of state.consoleRecords) {
+			if (knownIds.has(rec.sessionId)) continue;
+			const key = rec.projectPath || "";
+			const c = extraByProject.get(key) ?? { working: 0, idle: 0 };
+			if (rec.state === "working") c.working++;
+			else c.idle++;
+			extraByProject.set(key, c);
+		}
+		// 目录状态列表（排序与标记共用）：已列会话的控制台（按座） ∪ 未落盘新会话的控制台
+		const statesOf = (group) => {
+			const states = [];
+			for (const s of group.sessions) {
+				const c = state.consoleCounts.get(`${state.source}:${s.id}`);
+				if (!c) continue;
+				for (let i = 0; i < c.working; i++) states.push("working");
+				for (let i = 0; i < c.idle; i++) states.push("idle");
+			}
+			const extra = extraByProject.get(group.key);
+			if (extra) {
+				for (let i = 0; i < extra.working; i++) states.push("working");
+				for (let i = 0; i < extra.idle; i++) states.push("idle");
+			}
+			return states;
+		};
 		// 目录中有控制台的排前，其中含活跃对话的更前；组内会话也是控制台优先
-		for (const group of sortGroupsByConsole(groupSessions(sessions), consoleStateOf)) {
-			// 控制台计数按「控制台」而不按会话算：同一会话可开多座 TUI，状态分开统计
-			const counts = group.sessions.reduce(
-				(acc, s) => {
-					const c = state.consoleCounts.get(`${state.source}:${s.id}`);
-					if (c) {
-						acc.working += c.working;
-						acc.idle += c.idle;
-					}
-					return acc;
-				},
-				{ working: 0, idle: 0 },
-			);
+		for (const group of sortGroupsByConsole(groupSessions(sessions), statesOf)) {
+			const states = statesOf(group);
+			const counts = { working: states.filter((s) => s === "working").length, idle: states.filter((s) => s === "idle").length };
 			// 分组头可点击折叠（deepseek Menu 的 ▸ 箭头语义）：目录名用链接色高亮
 			const collapsed = groupSet().has(group.key);
 			nodes.push(
@@ -2038,6 +2058,7 @@ function switchSource(id) {
 	state.sessionListKey = "";
 	state.consoles = new Map();
 	state.consoleCounts = new Map();
+	state.consoleRecords = [];
 	state.consolesSource = null;
 	state.consolesKey = "";
 	state.folded = new Set();
@@ -2514,6 +2535,7 @@ async function pollConsoles() {
 			if (state.consolesSource !== requestedSource || state.consoles.size) {
 				state.consoles = new Map();
 				state.consoleCounts = new Map();
+				state.consoleRecords = [];
 				state.consolesSource = requestedSource;
 				state.consolesKey = "";
 				renderSessions();
@@ -2525,10 +2547,10 @@ async function pollConsoles() {
 		if (requestedSource !== state.source) return;
 		// 同一会话可能有多座控制台（多次开 TUI）：Map 只给会话行用（working 优先），
 		// 计数（目录头标记）按控制台算，存在 consoleCounts 里，否则后加的控制台永远 +1 不了
+		const records = (Array.isArray(data.consoles) ? data.consoles : []).filter((item) => item && typeof item.sessionId === "string");
 		const next = new Map();
 		const counts = new Map();
-		for (const item of Array.isArray(data.consoles) ? data.consoles : []) {
-			if (!item || typeof item.sessionId !== "string") continue;
+		for (const item of records) {
 			const sessionKey = `${requestedSource}:${item.sessionId}`;
 			const prev = next.get(sessionKey);
 			// 同会话多控制台：working 优先（否则 last-wins 会随心跳轮流翻转，徽标忽亮忽灭）
@@ -2539,13 +2561,14 @@ async function pollConsoles() {
 			counts.set(sessionKey, count);
 		}
 		const key = JSON.stringify(
-			[...counts.entries()]
-				.map(([sessionKey, count]) => [sessionKey, count.working, count.idle])
-				.sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+			records
+				.map((r) => [r.sessionId, r.pid ?? null, r.state ?? null, r.projectPath ?? ""])
+				.sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1]))),
 		);
 		if (key === state.consolesKey && state.consolesSource === requestedSource) return;
 		state.consoles = next;
 		state.consoleCounts = counts;
+		state.consoleRecords = records;
 		state.consolesSource = requestedSource;
 		state.consolesKey = key;
 		renderSessions();
