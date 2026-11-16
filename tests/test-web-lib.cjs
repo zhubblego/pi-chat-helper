@@ -747,11 +747,16 @@ const check = (label, cond, extra = "") => {
 	// ---- 回归守卫：行级控件（每条事件行前的剪刀 + checkbox） ----
 	check("事件行带行级剪刀与 checkbox", appSource.includes('class: "ev-eye"') && appSource.includes('class: "ev-check"') && appSource.includes("state.selectedEvs.has(ev.id)"));
 	check(
-		"侧栏分组头：收起也显示控制台标记（绿点＋个数，实心=有活跃对话）",
+		"侧栏目录头：控制台标记按座统计，实心（对话中）与空心（空闲）可同时出现",
 		appSource.includes("function consoleStateOf") &&
 			appSource.includes("sortGroupsByConsole(groupSessions(sessions), consoleStateOf)") &&
 			appSource.includes("sortSessionsByConsole(group.sessions, consoleStateOf)") &&
-			appSource.includes("project-console${hasWorking ?") &&
+			appSource.includes("state.consoleCounts.get(`") &&
+			appSource.includes('counts.working') &&
+			appSource.includes('counts.idle') &&
+			appSource.includes('class: "project-console is-working"') &&
+			appSource.includes('class: "project-console"') &&
+			appSource.includes("prev.state !== \"working\" && item.state === \"working\"") &&
 			styleSource.includes(".project-head .project-console") &&
 			styleSource.includes(".project-head .project-console.is-working::before"),
 	);
