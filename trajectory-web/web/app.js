@@ -2149,30 +2149,226 @@ function applyTranslateSetting(patch) {
 }
 
 // ---------------------------------------------------------------------------
-// 面板工具条（随详情面板迁移到头部）：复制正文（翻译状态下可选仅译文/全部）
+// 面板工具条（随详情面板迁移到头部）：复制正文（原文/译文 × 纯文本/带格式 Markdown）
 // ---------------------------------------------------------------------------
 
 let copyFlashTimer = 0;
+
+/** 复制菜单里两个译文项：未翻译时置灰（无译文可拷）。 */
+function refreshCopyMenuItems() {
+	const menu = el("dv-copy-menu");
+	for (const item of menu.querySelectorAll('button[data-copy="trans"], button[data-copy="trans-md"]')) {
+		item.disabled = !state.translated;
+		if (!state.translated) item.title = "先点「译」翻译正文，才有译文可复制";
+		else if (item.dataset.copy === "trans-md") item.title = "保留 Markdown 结构（标题/列表/代码/表格）";
+		else item.title = "纯文本（铺平 Markdown 标记）";
+	}
+}
 
 function setCopyMenuOpen(open) {
 	state.copyOpen = open;
 	el("dv-copy-menu").hidden = !open;
 	el("dv-copy").setAttribute("aria-expanded", String(open));
+	if (open) refreshCopyMenuItems();
 }
 
-/** 组装复制文本：src = 原文 / trans = 仅译文 / all = 原文＋译文；无 .md 正文时退回整个详情文本。 */
-function panelCopyText(mode) {
-	const blocks = translatableBlocks();
-	if (blocks.length === 0) return el("dv-body").innerText;
+/** 可翻译块的译文节点（.md-trans 以兄弟节点插在原块后面；无译文返回空串）。 */
+function translatedTextOf(node) {
+	const next = node.nextElementSibling;
+	if (!next || !next.classList?.contains("md-trans")) return "";
+	return next.querySelector(".md-trans-text")?.textContent ?? "";
+}
+
+/** 纯文本复制用的块级标签：块之间换行分隔（不依赖 innerText 的布局计算）。 */
+const PLAIN_BLOCK_TAGS = new Set([
+	"P", "DIV", "LI", "TR", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE",
+	"TABLE", "UL", "OL", "DL", "DT", "DD", "DETAILS", "SUMMARY", "HR",
+]);
+
+/** 正文纯文本：块级元素换行分隔；translated 时可翻译块用译文（无译文的块仍给原文）。 */
+function bodyPlainText(translated) {
 	const parts = [];
-	for (const b of blocks) {
-		const transNode = b.node.nextElementSibling;
-		const trans = transNode?.classList.contains("md-trans") ? (transNode.querySelector(".md-trans-text")?.textContent ?? "") : "";
-		if (mode === "src") parts.push(b.text);
-		else if (mode === "trans") parts.push(trans || b.text);
-		else parts.push([b.text, trans].filter(Boolean).join("\n"));
+	const walk = (node) => {
+		if (node.nodeType === Node.TEXT_NODE) {
+			parts.push(node.nodeValue ?? "");
+			return;
+		}
+		if (node.nodeType !== Node.ELEMENT_NODE) return;
+		if (node.classList?.contains("md-trans")) return;
+		const trans = translated ? translatedTextOf(node) : "";
+		if (trans) {
+			parts.push(trans, "\n");
+			return;
+		}
+		if (node.tagName === "BR") {
+			parts.push("\n");
+			return;
+		}
+		const block = PLAIN_BLOCK_TAGS.has(node.tagName);
+		if (block) parts.push("\n");
+		for (const child of node.childNodes) walk(child);
+		if (block) parts.push("\n");
+	};
+	for (const child of el("dv-body").childNodes) walk(child);
+	return parts.join("").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** 行内 Markdown（保留强调/行内代码/链接/图片）；translated 时带译文的块直接用纯文本译文。 */
+function inlineMarkdown(node, translated) {
+	let out = "";
+	for (const child of node.childNodes) {
+		if (child.nodeType === Node.TEXT_NODE) {
+			out += child.nodeValue ?? "";
+			continue;
+		}
+		if (child.nodeType !== Node.ELEMENT_NODE) continue;
+		if (child.classList?.contains("md-trans")) continue;
+		if (child.tagName === "BR") {
+			out += "  \n";
+			continue;
+		}
+		const trans = translated ? translatedTextOf(child) : "";
+		if (trans) {
+			out += trans;
+			continue;
+		}
+		switch (child.tagName) {
+			case "STRONG":
+			case "B":
+				out += `**${inlineMarkdown(child, translated)}**`;
+				break;
+			case "EM":
+			case "I":
+				out += `*${inlineMarkdown(child, translated)}*`;
+				break;
+			case "DEL":
+			case "S":
+				out += `~~${inlineMarkdown(child, translated)}~~`;
+				break;
+			case "CODE":
+				out += `\`${child.textContent}\``;
+				break;
+			case "A": {
+				const href = child.getAttribute("href") ?? "";
+				const text = inlineMarkdown(child, translated) || href;
+				out += href ? `[${text}](${href})` : text;
+				break;
+			}
+			case "IMG":
+				out += `![${child.getAttribute("alt") ?? ""}](${child.getAttribute("src") ?? ""})`;
+				break;
+			default:
+				// 块级子元素不能进行内（如 li 里的 p）：按块序列化，保住内容
+				out += PLAIN_BLOCK_TAGS.has(child.tagName) ? blockMarkdown(child, translated) : inlineMarkdown(child, translated);
+		}
 	}
-	return parts.join("\n\n");
+	return out;
+}
+
+/** 表格 → 管道表格（首行做表头）；translated 时单元格用译文。 */
+function tableMarkdown(table, translated) {
+	const rows = [...table.querySelectorAll("tr")].map((tr) =>
+		[...tr.children].map((cell) => {
+			const text = (translated ? translatedTextOf(cell) : "") || inlineMarkdown(cell, translated);
+			return text.replace(/\n+/g, " ").replace(/\|/g, "\\|").trim();
+		}),
+	);
+	if (rows.length === 0) return "";
+	const width = Math.max(...rows.map((r) => r.length));
+	const pad = (row) => [...row, ...Array(width - row.length).fill("")];
+	const line = (row) => `| ${pad(row).join(" | ")} |`;
+	return [line(rows[0]), `| ${Array(width).fill("---").join(" | ")} |`, ...rows.slice(1).map(line)].join("\n");
+}
+
+/** 块级 Markdown（标题/段落/列表/引用/代码块/表格/分隔线/键值/容器）。
+ * translated 时可翻译块换成译文（译文是纯文本，不再套行内标记），其余保留原文结构。 */
+function blockMarkdown(node, translated) {
+	if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
+	if (node.nodeType !== Node.ELEMENT_NODE) return "";
+	if (node.classList?.contains("md-trans")) return "";
+	const tag = node.tagName;
+	const trans = translated ? translatedTextOf(node) : "";
+	if (trans) {
+		// 块级结构仍要保住：标题/列表项/引用/单元格给对应标记
+		const heading = /^H([1-6])$/.exec(tag);
+		if (heading) return `${"#".repeat(Number(heading[1]))} ${trans}`;
+		if (tag === "LI") return `- ${trans}`;
+		if (tag === "BLOCKQUOTE") return trans.split("\n").map((line) => `> ${line}`).join("\n");
+		return trans;
+	}
+	switch (tag) {
+		case "H1":
+		case "H2":
+		case "H3":
+		case "H4":
+		case "H5":
+		case "H6":
+			return `${"#".repeat(Number(tag[1]))} ${inlineMarkdown(node, translated).trim()}`;
+		case "P":
+			return inlineMarkdown(node, translated).trim();
+		case "BLOCKQUOTE":
+			return inlineMarkdown(node, translated).trim().split("\n").map((line) => `> ${line}`).join("\n");
+		case "UL":
+		case "OL": {
+			const items = [];
+			let index = 0;
+			for (const li of node.children) {
+				if (li.tagName !== "LI") continue;
+				index++;
+				const marker = tag === "OL" ? `${index}. ` : "- ";
+				const body = blockMarkdown(li, translated).replace(/^(- |\d+\. )/, "").trim();
+				const lines = body.split("\n");
+				items.push(lines.map((line, i) => (i === 0 ? marker + line : " ".repeat(marker.length) + line)).join("\n"));
+			}
+			return items.join("\n");
+		}
+		case "LI":
+			return `- ${inlineMarkdown(node, translated).trim()}`;
+		case "PRE": {
+			const code = node.querySelector("code") ?? node;
+			const lang = /language-([\w-]+)/.exec(code.className ?? "")?.[1] ?? "";
+			return `\`\`\`${lang}\n${code.textContent.replace(/\n$/, "")}\n\`\`\``;
+		}
+		case "HR":
+			return "---";
+		case "BR":
+			return "";
+		case "SUMMARY":
+			return `**${node.textContent.trim()}**`;
+		case "TABLE":
+			return tableMarkdown(node, translated);
+		default:
+			break;
+	}
+	if (node.classList?.contains("kv")) {
+		// 键值行（工具名、结束原因、退出码…）：标签＋值（值可以是 b 元素或后面的文本节点）
+		const key = node.querySelector("span")?.textContent?.trim() ?? "";
+		const value = [...node.childNodes]
+			.filter((c) => (c.nodeType === Node.TEXT_NODE || c.nodeType === Node.ELEMENT_NODE) && c.tagName !== "SPAN")
+			.map((c) => c.textContent?.trim() ?? "")
+			.filter(Boolean)
+			.join(" ");
+		return value ? `${key}：${value}` : key;
+	}
+	if (node.classList?.contains("muted")) return node.textContent.trim();
+	if (node.classList?.contains("chips")) return [...node.children].map((c) => inlineMarkdown(c, translated).trim()).join(" ");
+	// 容器（.md / details / body 普通 div）：子块拼段落
+	return [...node.children]
+		.map((child) => blockMarkdown(child, translated))
+		.filter((part) => part.trim())
+		.join("\n\n");
+}
+
+/** 组装复制文本：src / trans = 纯文本；src-md / trans-md = 带 Markdown 结构。 */
+function panelCopyText(mode) {
+	const body = el("dv-body");
+	const translated = mode === "trans" || mode === "trans-md";
+	if (mode === "src-md" || mode === "trans-md") {
+		const md = [...body.children].map((child) => blockMarkdown(child, translated)).filter((part) => part.trim()).join("\n\n");
+		// 无非 Markdown 正文（工具参数/输出等）时退回纯文本，避免复制出空串
+		return md.trim() || bodyPlainText(translated);
+	}
+	return bodyPlainText(translated);
 }
 
 async function copyPanel(mode) {
@@ -2862,9 +3058,8 @@ el("distill-btn").addEventListener("click", () => setDistillMode(!state.distillM
 el("dv-translate").addEventListener("click", () => void translatePanel());
 el("dv-copy").addEventListener("click", (e) => {
 	e.stopPropagation();
-	// 已翻译时弹菜单选「仅译文/全部」，否则一键复制原文
-	if (state.translated) setCopyMenuOpen(!state.copyOpen);
-	else void copyPanel("src");
+	// 复制菜单：原文/译文 × 纯文本/带格式（译文两项未翻译时置灰）
+	setCopyMenuOpen(!state.copyOpen);
 });
 el("dv-copy-menu").addEventListener("click", (e) => {
 	e.stopPropagation();

@@ -273,6 +273,17 @@ body {
 	background: transparent;
 }
 
+/* 详情面板复制菜单：未翻译时「复制译文」两项置灰（无译文可拷） */
+#dv-copy-menu .menu-item:disabled {
+	color: var(--dsw-alias-label-tertiary);
+	cursor: default;
+}
+
+#dv-copy-menu .menu-item:disabled:hover,
+#dv-copy-menu .menu-item:disabled:focus-visible {
+	background: transparent;
+}
+
 .source-picker-hint {
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);

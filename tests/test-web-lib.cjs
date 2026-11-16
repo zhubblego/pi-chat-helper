@@ -788,6 +788,28 @@ const check = (label, cond, extra = "") => {
 	check("面板头：拖动把手 + 工具条靠左 + 关闭按钮靠右（无徽章/标题）", /class="ev-panel-head">\s*<span class="ev-panel-grip"[^>]*>[^<]*<\/span>\s*<div class="ev-panel-tools">/.test(indexSource) && indexSource.includes('id="dv-close"') && indexSource.includes("ev-panel-close") && !indexSource.includes('id="dv-kind"') && !indexSource.includes('id="dv-title"') && !appSource.includes("dv-kind") && !appSource.includes("dv-title") && !styleSource.includes(".dv-kind"));
 	check("面板头部带工具条：译/⧉/⚙，仍作用于当前展开行", /class="ev-panel-head"[\s\S]*?id="dv-translate"[\s\S]*?id="dv-copy"[\s\S]*?id="dv-settings"/.test(indexSource));
 	check("翻译/复制仍以 dv-body 为正文源（工具条迁移后目标不变）", appSource.includes('el("dv-body").querySelectorAll(".md")') && appSource.includes("function panelCopyText") && appSource.includes("async function translatePanel"));
+	check(
+		"复制菜单四项：原文/译文 × 纯文本/带格式，译文两项未翻译时置灰",
+		["src", "trans", "src-md", "trans-md"].every((mode) => indexSource.includes(`data-copy="${mode}"`)) &&
+			/复制原文/.test(indexSource) &&
+			/带格式复制原文/.test(indexSource) &&
+			/带格式复制译文/.test(indexSource) &&
+			appSource.includes("function refreshCopyMenuItems") &&
+			appSource.includes("item.disabled = !state.translated") &&
+			!indexSource.includes('data-copy="all"'),
+	);
+	check(
+		"复制正文：纯文本走块级换行、带格式走 Markdown 序列化（标题/列表/代码/表格/键值）",
+		appSource.includes("function bodyPlainText") &&
+			appSource.includes("function bodyPlainText(translated)") &&
+			appSource.includes("function blockMarkdown") &&
+			appSource.includes("function inlineMarkdown") &&
+			appSource.includes("function tableMarkdown") &&
+			appSource.includes("translatedTextOf(node)") &&
+			appSource.includes('mode === "src-md" || mode === "trans-md"') &&
+			appSource.includes("bodyPlainText(translated)") &&
+			appSource.includes("language-"),
+	);
 	check("展开行高亮 + 面板样式就位", appSource.includes('classes.push("is-open")') && styleSource.includes(".ev.is-open") && styleSource.includes(".ev-panel"));
 	check("首点即高亮：attachOpenPanel 同步 is-open，closePanel 清除", appSource.includes('row.classList.add("is-open")') && appSource.includes('mainInner.querySelectorAll(".ev.is-open")'));
 	check(
