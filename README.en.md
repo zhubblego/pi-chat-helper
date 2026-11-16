@@ -18,7 +18,7 @@ Replay the full trajectory segmented by question: chain of thought, tool calls p
 
 ![Filter menu](screenshots/filter-menu.png)
 
-**Detail modal** — click any entry to expand it: Markdown, tables, mermaid diagrams, tool parameters and results, tokens and durations; no backdrop, so the page and chat input stay usable while you read; draggable, resizable from the bottom-right corner, and its position and size persist across entry switches and reopens.
+**Detail modal** — click any entry to expand it: Markdown, tables, mermaid diagrams, tool parameters and results, tokens and durations; no backdrop, so the page and chat input stay usable while you read; draggable, resizable from the bottom-right corner, and its position and size persist across entry switches and reopens. Compaction entries show ratio and cost chips in the header (e.g. 9 rounds / 830k chars → 19k-char summary ≈1/44, in/out/reasoning tokens·cost, auto-threshold or hook triggered).
 
 ![Detail modal](screenshots/detail-modal.png)
 
@@ -27,7 +27,7 @@ Replay the full trajectory segmented by question: chain of thought, tool calls p
 ![Crop and distill](screenshots/crop-distill.png)
 
 - **Crop**: click the scissors to cut a whole round or a single entry out of the model's context — the model no longer sees them in later turns; click again to undo. Only the current pi session can be cropped; other sessions are read-only
-- **Distill**: check valuable entries (the round header selects the whole round) as context for the chat page, sent along with your message to the model
+- **Distill**: check valuable entries (the round header selects the round's visible entries — hidden by filters/search are skipped) as context for the chat page, sent along with your message to the model
 - Both modes can be on at once; selection and cropping never affect each other
 
 Also:
@@ -36,6 +36,7 @@ Also:
 - Multiple agent sources: native pi parsing + Codex trajectory translation; Codex derived sessions jump on click, one click back to the parent
 - Paragraph-by-paragraph translation (Microsoft / Google, no key), bilingual or translation-only; one-click copy
 - Session context menu: copy the session ID; truly delete the session file via right-click (two-step confirm; pi source only, live/running sessions are refused)
+- With multiple pi TUIs open, the session held by the most recently active console gets a "current" badge, so you can spot the live one at a glance
 - Light and dark themes follow the system or pin manually; the URL remembers source, session, and position — refresh restores everything
 
 ### Chat page · chat
