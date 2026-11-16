@@ -73,6 +73,9 @@ const state = {
 	filters: presetFilters("all"),
 	perspective: "all",
 	perspectiveOpen: false,
+	// 轮次排序（仅本轮页面内生效）：asc = 从旧到新（默认）/ desc = 从新到旧；「会话开始」不参与排序
+	roundOrder: "asc",
+	sortOpen: false,
 	searchIndex: new TrajectorySearchIndex(),
 	query: "",
 	menuOpen: false,
@@ -272,6 +275,11 @@ const ICONS = {
 		["path", { d: "M1.8 7.1 6 9.5l4.2-2.4" }],
 	],
 	check: [["path", { d: "M2.6 6.3 4.9 8.7 9.4 3.6" }]],
+	// 排序：上下双向箭头（轮次从旧到新／从新到旧）
+	sort: [
+		["path", { d: "M3.4 10.2V1.8M1.7 3.5 3.4 1.8 5.1 3.5" }],
+		["path", { d: "M8.6 1.8v8.4M6.9 8.5 8.6 10.2 10.3 8.5" }],
+	],
 	// 剪刀：两个圆环把手 + 交叉刀刃（行/轮次的隐藏按钮）
 	scissors: [
 		["circle", { cx: 3, cy: 9.2, r: 1.7 }],
@@ -652,6 +660,12 @@ const PERSPECTIVE_OPTIONS = [
 	{ value: "model", label: "模型", title: "只看模型当前上下文：压缩摘要＋其后未被裁剪的条目" },
 ];
 
+/** 轮次排序菜单：值 → 标签/说明（「会话开始」不参与排序，恒在最前）。 */
+const ROUND_ORDER_OPTIONS = [
+	{ value: "asc", label: "从旧到新", title: "按轮次先后排列（默认）" },
+	{ value: "desc", label: "从新到旧", title: "最新的一轮排在最前" },
+];
+
 /** 过滤菜单：显示类型勾选（照 deepseek Menu 的紧凑卡与选中语义）；工具行是带子菜单入口的行。 */
 function renderFilterMenu() {
 	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "显示类型" })];
@@ -808,6 +822,7 @@ function updateFilterButton() {
 function renderToolbar() {
 	renderFilterMenu();
 	updateFilterButton();
+	updateSortButton();
 	updatePerspectiveButton();
 	updateFoldAll();
 	updateCropButton();
@@ -901,6 +916,57 @@ function setPerspective(value) {
 	state.perspective = value;
 	queueGlobalPrefs({ perspective: value });
 	updatePerspectiveButton();
+	renderMain();
+}
+
+/**
+ * 轮次排序后的渲染顺序：「会话开始」（index < 0）不参与排序，恒在最前；
+ * 其余轮次按 index 升序（从旧到新）或降序（从新到旧）。
+ */
+function orderedQuestions(questions) {
+	const start = questions.filter((q) => q.index < 0);
+	const rounds = questions.filter((q) => q.index >= 0);
+	return [...start, ...(state.roundOrder === "desc" ? [...rounds].reverse() : rounds)];
+}
+
+/** 排序菜单：从旧到新／从新到旧（menuitemradio，选中项带勾）。 */
+function renderSortMenu() {
+	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "轮次排序" })];
+	for (const opt of ROUND_ORDER_OPTIONS) {
+		const checked = state.roundOrder === opt.value;
+		nodes.push(
+			h(
+				"button",
+				{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(checked), dataset: { roundOrder: opt.value }, title: opt.title },
+				svgIcon("sort", "menu-item-icon"),
+				h("span", { class: "menu-item-label", text: opt.label }),
+				checked ? svgIcon("check", "menu-check") : null,
+			),
+		);
+	}
+	el("sort-menu").replaceChildren(...nodes);
+}
+
+function setSortMenuOpen(open) {
+	state.sortOpen = open;
+	el("sort-menu").hidden = !open;
+	el("sort-btn").setAttribute("aria-expanded", String(open));
+	if (open) {
+		renderSortMenu();
+		el("sort-menu").querySelector('button[role^="menuitem"]')?.focus();
+	}
+}
+
+function updateSortButton() {
+	const opt = ROUND_ORDER_OPTIONS.find((o) => o.value === state.roundOrder) ?? ROUND_ORDER_OPTIONS[0];
+	el("sort-label").textContent = state.roundOrder === "desc" ? "新→旧" : "旧→新";
+	el("sort-btn").title = `轮次排序（当前：${opt.label}）：「会话开始」不参与排序`;
+}
+
+function setRoundOrder(value) {
+	if (!ROUND_ORDER_OPTIONS.some((o) => o.value === value) || state.roundOrder === value) return;
+	state.roundOrder = value;
+	updateSortButton();
 	renderMain();
 }
 
@@ -1195,7 +1261,7 @@ function renderMain() {
 					),
 				]
 			: []),
-		...questions
+		...orderedQuestions(questions)
 			.map((q) => {
 			const shown = visibleEventsOf(q, matches);
 			// 搜索激活时：无命中的轮次整轮隐藏（过滤 ∩ 搜索，不再渲染空框）；
@@ -2663,6 +2729,39 @@ el("filter-menu").addEventListener("keydown", (e) => {
 	}
 });
 
+// 排序菜单：点选即切换并关闭（二选一的 radio 语义）
+el("sort-btn").addEventListener("click", (e) => {
+	e.stopPropagation();
+	setSortMenuOpen(!state.sortOpen);
+});
+
+el("sort-menu").addEventListener("click", (e) => {
+	e.stopPropagation();
+	const item = e.target.closest("button[data-round-order]");
+	if (!item) return;
+	setRoundOrder(item.dataset.roundOrder);
+	setSortMenuOpen(false);
+	el("sort-btn").focus();
+});
+
+// 排序菜单键盘导航：上下循环 / Escape 关闭回按钮
+el("sort-menu").addEventListener("keydown", (e) => {
+	const items = [...el("sort-menu").querySelectorAll('button[role^="menuitem"]')];
+	if (items.length === 0) return;
+	const index = items.indexOf(document.activeElement);
+	if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+		e.preventDefault();
+		const step = e.key === "ArrowDown" ? 1 : -1;
+		items[(index + step + items.length) % items.length].focus();
+		return;
+	}
+	if (e.key === "Escape") {
+		e.preventDefault();
+		setSortMenuOpen(false);
+		el("sort-btn").focus();
+	}
+});
+
 // 视角菜单：点选即切换并关闭（二选一的 radio 语义，不需要像过滤那样连续调整）
 el("perspective-btn").addEventListener("click", (e) => {
 	e.stopPropagation();
@@ -2701,6 +2800,10 @@ el("perspective-menu").addEventListener("keydown", (e) => {
 document.addEventListener(
 	"pointerdown",
 	(e) => {
+		// 排序菜单外点关闭（同来源菜单的捕获策略）
+		if (state.sortOpen && !(e.target instanceof Element && e.target.closest("#sort-root"))) {
+			setSortMenuOpen(false);
+		}
 		// 视角菜单外点关闭（同来源菜单的捕获策略；菜单项点击后菜单自身关闭，此处只兜底）
 		if (state.perspectiveOpen && !(e.target instanceof Element && e.target.closest("#perspective-root"))) {
 			setPerspectiveMenuOpen(false);
@@ -3180,6 +3283,10 @@ document.addEventListener("keydown", (e) => {
 		}
 		// 对话栏优先：流式中 Esc = 停止生成，否则交给原有抽屉/面板链
 		if (chat.handleEscape()) return;
+		if (state.sortOpen) {
+			setSortMenuOpen(false);
+			return;
+		}
 		if (state.copyOpen) {
 			setCopyMenuOpen(false);
 			return;

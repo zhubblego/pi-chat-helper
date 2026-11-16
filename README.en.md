@@ -33,6 +33,7 @@ Replay the full trajectory segmented by question: chain of thought, tool calls p
 Also:
 
 - Full-text search: hit highlighting, turns without hits auto-collapse
+- Round ordering: a button left of the filter switches oldest-first / newest-first (the "session start" block never takes part and always stays on top)
 - Multiple agent sources: native pi parsing + Codex trajectory translation; Codex derived sessions jump on click, one click back to the parent
 - Paragraph-by-paragraph translation (Microsoft / Google, no key), bilingual or translation-only; one-click copy
 - Session context menu: copy the session ID; truly delete the session file via right-click (two-step confirm; pi source only, live/running sessions are refused)

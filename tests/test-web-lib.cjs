@@ -741,6 +741,21 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("PERSPECTIVE_OPTIONS"),
 	);
 	check(
+		"轮次排序菜单挂在过滤左侧，从旧到新／从新到旧",
+		indexSource.indexOf('id="sort-root"') > 0 &&
+			indexSource.indexOf('id="sort-root"') < indexSource.indexOf('id="filter-root"') &&
+			appSource.includes("ROUND_ORDER_OPTIONS") &&
+			appSource.includes('label: "从旧到新"') &&
+			appSource.includes('label: "从新到旧"') &&
+			appSource.includes("dataset: { roundOrder: opt.value }") &&
+			appSource.includes("setSortMenuOpen") &&
+			appSource.includes('closest("#sort-root")'),
+	);
+	check(
+		"排序只影响轮次：「会话开始」不参与排序且恒在最前",
+		/function orderedQuestions\(questions\)[\s\S]{0,400}?q\.index < 0[\s\S]{0,400}?roundOrder === "desc"/.test(appSource) && appSource.includes("...orderedQuestions(questions)"),
+	);
+	check(
 		"模型视角接线：渲染过滤＋外点关闭＋偏好持久化",
 		appSource.includes("eventInPerspective(ev, state.perspective, eventCropped(ev, q))") &&
 			appSource.includes('closest("#perspective-root")') &&
