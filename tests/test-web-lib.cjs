@@ -825,6 +825,16 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("bodyPlainText(translated)") &&
 			appSource.includes("language-"),
 	);
+	check(
+		"「全部收起」是全局习惯：写偏好 + 切会话/刷新首次投影时重应用",
+		appSource.includes("queueGlobalPrefs({ foldAllRounds: !allFolded })") &&
+			appSource.includes("globalPrefs.foldAllRounds && state.foldAppliedKey !== foldKey") &&
+			appSource.includes("state.folded = new Set(foldableQuestions())") &&
+			appSource.includes("queueGlobalPrefs({ foldAllRounds: indexes.length > 0 && indexes.every((i) => state.folded.has(i)) })") &&
+			prefsSource.includes('"foldAllRounds"') &&
+			prefsSource.includes("out.foldAllRounds = value.foldAllRounds") &&
+			fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "server", "state-db.mjs"), "utf8").includes('"foldAllRounds"'),
+	);
 	check("展开行高亮 + 面板样式就位", appSource.includes('classes.push("is-open")') && styleSource.includes(".ev.is-open") && styleSource.includes(".ev-panel"));
 	check("首点即高亮：attachOpenPanel 同步 is-open，closePanel 清除", appSource.includes('row.classList.add("is-open")') && appSource.includes('mainInner.querySelectorAll(".ev.is-open")'));
 	check(

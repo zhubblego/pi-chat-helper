@@ -88,6 +88,8 @@ const state = {
 	toolOriginsMissAt: 0,
 	submenuOpen: false,
 	folded: new Set(),
+	// 「全部收起」偏好已应用到哪个会话（source:id）：只在切换会话/刷新后首次投影时套用，不覆盖后续手动展开
+	foldAppliedKey: "",
 	// 整轮裁剪（轮序号）：模型上下文真的剔掉
 	hiddenQs: new Set(),
 	// 行级选中（对话/蒸馏模式下共享的上下文选择；轮头勾选态由它派生）
@@ -140,6 +142,8 @@ let globalPrefs = {
 	filters: presetFilters("all"),
 	tools: { excluded: [], excludeAll: false },
 	translate: { service: "bing", to: "zh-CN", mode: "bilingual" },
+	// 「全部收起」习惯：全局偏好，切会话/刷新后仍按收起渲染
+	foldAllRounds: false,
 	chatOpen: false,
 	chatWidth: 0,
 	composerHeight: 0,
@@ -339,6 +343,7 @@ function applyGlobalPrefs(global) {
 	if (normalized.translate) applyTranslatePref(normalized.translate);
 	if (normalized.theme) themePref = normalized.theme;
 	if (normalized.perspective) state.perspective = normalized.perspective;
+	if (typeof normalized.foldAllRounds === "boolean") globalPrefs.foldAllRounds = normalized.foldAllRounds;
 	if (typeof normalized.chatOpen === "boolean") globalPrefs.chatOpen = normalized.chatOpen;
 	if (normalized.chatWidth !== undefined) globalPrefs.chatWidth = normalized.chatWidth;
 	if (normalized.composerHeight !== undefined) globalPrefs.composerHeight = normalized.composerHeight;
@@ -2582,6 +2587,13 @@ async function pollSession(force = false) {
 			return;
 		}
 		state.data = { meta: j.meta, questions: j.questions };
+		// 「全部收起」是全局习惯（prefs.foldAllRounds）：切会话/刷新后首次投影时把本轮全部收起；
+		// 只应用一次，之后的增量不影响用户手动展开的轮次
+		const foldKey = `${requestedSource}:${state.selectedId ?? ""}`;
+		if (globalPrefs.foldAllRounds && state.foldAppliedKey !== foldKey) {
+			state.folded = new Set(foldableQuestions());
+		}
+		state.foldAppliedKey = foldKey;
 		// 首次投影/切换会话后恢复 session_ui.contextIds 并剪掉失效 id
 		if (state.chatCtxKey !== currentChatKey()) restoreChatContext();
 		else pruneChatContext();
@@ -2833,6 +2845,8 @@ el("fold-all").addEventListener("click", () => {
 	const indexes = foldableQuestions();
 	const allFolded = indexes.length > 0 && indexes.every((i) => state.folded.has(i));
 	state.folded = new Set(allFolded ? [] : indexes);
+	// 记住「全部收起」习惯：切会话/刷新后仍按收起渲染（展开全部则取消记住）
+	queueGlobalPrefs({ foldAllRounds: !allFolded });
 	renderMain();
 });
 
@@ -3088,6 +3102,9 @@ mainInner.addEventListener("click", (e) => {
 		if (Number.isNaN(index)) return;
 		if (state.folded.has(index)) state.folded.delete(index);
 		else state.folded.add(index);
+		// 单轮折叠也同步「全部收起」习惯：全部收起时记下，任一展开则取消（刷新才不会白收起）
+		const indexes = foldableQuestions();
+		queueGlobalPrefs({ foldAllRounds: indexes.length > 0 && indexes.every((i) => state.folded.has(i)) });
 		renderMain();
 		return;
 	}

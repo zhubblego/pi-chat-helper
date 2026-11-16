@@ -15,6 +15,7 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"theme",
 	"translate",
 	"perspective",
+	"foldAllRounds",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",
@@ -73,6 +74,7 @@ export function normalizeGlobalPrefs(value) {
 	if (Object.prototype.hasOwnProperty.call(value, "tools")) out.tools = normalizeToolsPrefs(value.tools);
 	if (THEME_VALUES.includes(value.theme)) out.theme = value.theme;
 	if (PERSPECTIVE_PREF_VALUES.includes(value.perspective)) out.perspective = value.perspective;
+	if (typeof value.foldAllRounds === "boolean") out.foldAllRounds = value.foldAllRounds;
 	if (isPlainObject(value.translate)) out.translate = { ...value.translate };
 	if (typeof value.chatOpen === "boolean") out.chatOpen = value.chatOpen;
 	for (const key of ["chatWidth", "composerHeight"]) {
