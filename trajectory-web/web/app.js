@@ -134,6 +134,8 @@ const state = {
 	consoleCounts: new Map(),
 	// 控制台原始列表（当前源）：未落盘新会话靠 projectPath 归到目录分组
 	consoleRecords: [],
+	// 会话列表本次渲染逻辑顺序（含收起分组）：Shift 区间选用
+	sessionOrderIds: [],
 	// 会话多选（Shift 范围 / Ctrl 增删）：右键可批量删除；普通点击清空
 	multiSelSessions: new Set(),
 	sessionAnchorId: null,
@@ -582,6 +584,8 @@ function renderSessions() {
 	// 已消失的会话（被删/被移除）从多选集里剪掉，避免残留 id 进批量删除
 	const knownIds = new Set(state.sessions.map((s) => s.id));
 	for (const id of state.multiSelSessions) if (!knownIds.has(id)) state.multiSelSessions.delete(id);
+	// 渲染顺序（含收起分组里的会话）：Shift 区间选按它算，不靠 DOM（收起的分组没有节点）
+	const orderIds = [];
 	el("source-session-count").textContent = String(sessions.length);
 	const nodes = [];
 	if (state.scope === "all") {
@@ -652,12 +656,19 @@ function renderSessions() {
 					h("span", { class: "project-count", text: String(group.sessions.length) }),
 				),
 			);
-			if (!collapsed) for (const session of sortSessionsByConsole(group.sessions, consoleStateOf)) nodes.push(sessionItem(session));
+			// 排序在折叠判断之前算：Shift 区间选要包含收起分组里的会话，逻辑顺序存进 sessionOrderIds
+			const ordered = sortSessionsByConsole(group.sessions, consoleStateOf);
+			for (const session of ordered) orderIds.push(session.id);
+			if (!collapsed) for (const session of ordered) nodes.push(sessionItem(session));
 		}
 	} else {
 		// 本项目范围是平铺列表：同样是控制台优先，再按最近活跃
-		for (const session of sortSessionsByConsole(sessions, consoleStateOf)) nodes.push(sessionItem(session));
+		for (const session of sortSessionsByConsole(sessions, consoleStateOf)) {
+			orderIds.push(session.id);
+			nodes.push(sessionItem(session));
+		}
 	}
+	state.sessionOrderIds = orderIds;
 	sessionList.replaceChildren(...nodes);
 	updateGroupsToggle();
 	updateDeriveButtons();
@@ -2970,11 +2981,12 @@ sessionList.addEventListener("click", (e) => {
 		toggleMultiSession(id);
 		return;
 	}
-	// 普通点击：清空多选集后切会话
+	// 普通点击：清空多选集后切会话（并把锚点定在这里，下一次 Shift 从这里起算）
 	if (state.multiSelSessions.size) {
 		state.multiSelSessions.clear();
 		renderSessions();
 	}
+	state.sessionAnchorId = id;
 	selectSession(id);
 });
 
@@ -2986,18 +2998,22 @@ function toggleMultiSession(id) {
 	renderSessions();
 }
 
-/** Shift 点击：按当前渲染顺序把锚点到目标的区间参会选中（无锚点时只选目标）。 */
+/** Shift 点击：从锚点到目标的区间选取（重新开始区间，不叠加旧选——否则上次选的尾巴会残留）。
+ * 顺序用渲染时存的 sessionOrderIds，包含收起分组里的会话（DOM 里没有节点）。 */
 function selectSessionRange(id) {
-	const ids = [...sessionList.querySelectorAll(".session-item")].map((node) => node.dataset.id);
+	const ids = state.sessionOrderIds ?? [];
 	const to = ids.indexOf(id);
 	if (to < 0) return;
 	const from = state.sessionAnchorId ? ids.indexOf(state.sessionAnchorId) : -1;
+	const next = new Set();
 	if (from < 0) {
-		state.multiSelSessions.add(id);
+		// 锚点已不可见（所在分组被收起/已被删）：只选目标，并把它作为新锚点
+		next.add(id);
 		state.sessionAnchorId = id;
 	} else {
-		for (let i = Math.min(from, to); i <= Math.max(from, to); i++) state.multiSelSessions.add(ids[i]);
+		for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.add(ids[i]);
 	}
+	state.multiSelSessions = next;
 	renderSessions();
 }
 

@@ -857,6 +857,9 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("if (e.shiftKey)") &&
 			appSource.includes("if (e.ctrlKey || e.metaKey)") &&
 			appSource.includes("function selectSessionRange") &&
+			appSource.includes("state.multiSelSessions = next") &&
+			appSource.includes("state.sessionOrderIds ?? []") &&
+			appSource.includes("state.sessionOrderIds = orderIds"),
 			appSource.includes("function toggleMultiSession") &&
 			appSource.includes("function multiSelectedSessions") &&
 			appSource.includes("is-multi") &&
