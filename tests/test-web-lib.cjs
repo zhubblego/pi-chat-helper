@@ -20,7 +20,7 @@ const check = (label, cond, extra = "") => {
 	vm.runInContext(fs.readFileSync(path.join(vendorDir, "markdown-it.min.js"), "utf8"), browserCtx);
 	globalThis.window = { markdownit: browserCtx.markdownit, addEventListener: () => {} };
 	const lib = await import(pathToFileURL(path.join(__dirname, "..", "trajectory-web", "web", "lib.js")).href);
-	const { kindGroup, eventPasses, eventInPerspective, presetFilters, eventTagLabel, formatDurationMillis, formatElapsedSeconds, fmtTokens, fmtCost, fmtTime, renderMarkdown, fmtRelative, fmtBytes, projectLabel, groupSessions, buildAgentTree, deriveInfo, deriveTargets, deriveTaskName, DERIVE_TOOL, TrajectorySearchIndex, collectToolNames, eventToolPasses, groupToolNames, mcpLabel, highlightSegments, hitSnippet, allToolsIncluded, toggleAllTools } = lib;
+	const { kindGroup, eventPasses, eventInPerspective, presetFilters, eventTagLabel, formatDurationMillis, formatElapsedSeconds, fmtTokens, fmtCost, fmtTime, renderMarkdown, fmtRelative, fmtBytes, projectLabel, groupSessions, sortGroupsByConsole, sortSessionsByConsole, consolePriority, buildAgentTree, deriveInfo, deriveTargets, deriveTaskName, DERIVE_TOOL, TrajectorySearchIndex, collectToolNames, eventToolPasses, groupToolNames, mcpLabel, highlightSegments, hitSnippet, allToolsIncluded, toggleAllTools } = lib;
 
 	// ---- SSE 解析（chat-lib.js） ----
 	const {
@@ -484,6 +484,46 @@ const check = (label, cond, extra = "") => {
 	]);
 	check("分组保序且不同项目分开", grouped[1].sessions.map((s) => s.id).join(",") === "2");
 
+	// ---- 控制台优先排序（侧栏） ----
+	const csSessions = [
+		{ id: "a1", projectPath: "/a", modified: 10 },
+		{ id: "a2", projectPath: "/a", modified: 30 },
+		{ id: "a3", projectPath: "/a", modified: 20 },
+		{ id: "b1", projectPath: "/b", modified: 99 },
+	];
+	const consoleStates = { a2: "idle", a3: "working" };
+	const stateOf = (s) => consoleStates[s.id] ?? null;
+	check(
+		"控制台优先级：working > idle > 无控制台",
+		consolePriority({ id: "a3" }, stateOf) === 2 && consolePriority({ id: "a2" }, stateOf) === 1 && consolePriority({ id: "a1" }, stateOf) === 0,
+	);
+	check(
+		"组内会话：控制台优先（活跃在前），同档按时间倒序",
+		sortSessionsByConsole(csSessions.slice(0, 3), stateOf).map((s) => s.id).join(",") === "a3,a2,a1",
+		sortSessionsByConsole(csSessions.slice(0, 3), stateOf).map((s) => s.id).join(","),
+	);
+	const csGroups = sortGroupsByConsole(groupSessions(csSessions), stateOf);
+	check(
+		"目录排序：有控制台的目录排前（含活跃对话的更前）",
+		csGroups[0].key === "/a" && csGroups[1].key === "/b",
+		JSON.stringify(csGroups.map((g) => g.key)),
+	);
+	const csGroupsIdle = sortGroupsByConsole(
+		groupSessions([
+			{ id: "x1", projectPath: "/x", modified: 5 },
+			{ id: "y1", projectPath: "/y", modified: 50 },
+		]),
+		(s) => (s.id === "x1" ? "idle" : null),
+	);
+	check("目录排序：只有 idle 控制台也优先于更新的无控制台目录", csGroupsIdle[0].key === "/x", JSON.stringify(csGroupsIdle.map((g) => g.key)));
+	const csGroupsQuiet = sortGroupsByConsole(
+		groupSessions([
+			{ id: "p1", projectPath: "/p", modified: 10 },
+			{ id: "q1", projectPath: "/q", modified: 20 },
+		]),
+		() => null,
+	);
+	check("目录排序：同档（都无控制台）按组内最新时间倒序", csGroupsQuiet[0].key === "/q", JSON.stringify(csGroupsQuiet.map((g) => g.key)));
 	// ---- Agent 派生树（codex） ----
 	const treeSessions = [
 		{ id: "root1", projectPath: "/p", created: 100, modified: 900, name: "主会话 A", firstMessage: "", threadSource: "user" },
@@ -706,6 +746,15 @@ const check = (label, cond, extra = "") => {
 
 	// ---- 回归守卫：行级控件（每条事件行前的剪刀 + checkbox） ----
 	check("事件行带行级剪刀与 checkbox", appSource.includes('class: "ev-eye"') && appSource.includes('class: "ev-check"') && appSource.includes("state.selectedEvs.has(ev.id)"));
+	check(
+		"侧栏分组头：收起也显示控制台标记（绿点＋个数，实心=有活跃对话）",
+		appSource.includes("function consoleStateOf") &&
+			appSource.includes("sortGroupsByConsole(groupSessions(sessions), consoleStateOf)") &&
+			appSource.includes("sortSessionsByConsole(group.sessions, consoleStateOf)") &&
+			appSource.includes("project-console${hasWorking ?") &&
+			styleSource.includes(".project-head .project-console") &&
+			styleSource.includes(".project-head .project-console.is-working::before"),
+	);
 	check("checkbox 仅在蒸馏模式渲染（行级 + 轮头）", appSource.split("if (selectMode()) {").length - 1 === 2 && appSource.includes("function selectMode()") && appSource.includes("return state.distillMode") && !appSource.includes("state.chatOpen || state.distillMode"));
 	check("蒸馏按钮：裁剪右侧 + 文字变「蒸馏中」+ 开态配色", indexSource.indexOf('id="crop-btn"') < indexSource.indexOf('id="distill-btn"') && indexSource.includes('id="distill-label"') && appSource.includes("function setDistillMode") && appSource.includes('el("distill-label").textContent = state.distillMode ? "蒸馏中" : "蒸馏"') && appSource.includes('el("distill-btn").addEventListener("click"') && styleSource.includes('#distill-btn[aria-pressed="true"]'));
 	check(

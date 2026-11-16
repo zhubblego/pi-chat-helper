@@ -433,6 +433,28 @@ body {
 	color: var(--dsw-alias-label-tertiary);
 }
 
+/* 目录头：有控制台会话时的标记（收起也能看出该目录接入过控制台；实心 = 有活跃对话） */
+.project-head .project-console {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	color: var(--dsw-alias-state-success-primary);
+	font: var(--dsw-font-xxxs-11);
+}
+
+.project-head .project-console::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	border: 1px solid currentColor;
+	border-radius: 2px;
+}
+
+.project-head .project-console.is-working::before {
+	background: currentColor;
+}
+
 .session-item {
 	display: grid;
 	grid-template-columns: 1fr auto;

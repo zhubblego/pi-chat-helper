@@ -326,6 +326,38 @@ export function groupSessions(sessions) {
 	return [...groups.values()];
 }
 
+/** 会话的控制台优先级：2 = 活跃对话（working），1 = 已接入（idle），0 = 无控制台。 */
+export function consolePriority(session, consoleStateOf) {
+	const consoleState = typeof consoleStateOf === "function" ? consoleStateOf(session) : null;
+	if (consoleState === "working") return 2;
+	return consoleState ? 1 : 0;
+}
+
+/** 组内会话排序：接入控制台的排前（活跃 > 已接入），同档按 modified 倒序。 */
+export function sortSessionsByConsole(sessions, consoleStateOf) {
+	return [...(sessions ?? [])].sort(
+		(a, b) => consolePriority(b, consoleStateOf) - consolePriority(a, consoleStateOf) || (b.modified ?? 0) - (a.modified ?? 0),
+	);
+}
+
+/**
+ * 分组排序：目录中有控制台的排前；同有控制台时，含活跃对话的排前；
+ * 同档按组内最新 modified 倒序。
+ */
+export function sortGroupsByConsole(groups, consoleStateOf) {
+	const ranked = (groups ?? []).map((group) => {
+		const states = (group.sessions ?? []).map((s) => consolePriority(s, consoleStateOf));
+		return {
+			group,
+			withConsole: states.some((n) => n > 0) ? 1 : 0,
+			active: states.includes(2) ? 1 : 0,
+			latest: Math.max(0, ...(group.sessions ?? []).map((s) => s.modified ?? 0)),
+		};
+	});
+	ranked.sort((a, b) => b.withConsole - a.withConsole || b.active - a.active || b.latest - a.latest);
+	return ranked.map((r) => r.group);
+}
+
 /**
  * codex 会话的 agent 派生树：非子任务会话（threadSource !== "subagent"，含主会话与续接）为根；
  * 子任务会话（taskName 非空）挂到 sender 匹配的节点（taskName === sender 的其它子任务 → 多层派生；

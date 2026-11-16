@@ -41,6 +41,8 @@ import {
 	mcpLabel,
 	presetFilters,
 	renderMarkdown,
+	sortGroupsByConsole,
+	sortSessionsByConsole,
 	taskShort,
 	toggleAllTools,
 } from "./lib.js";
@@ -562,14 +564,23 @@ function updateGroupsToggle() {
 	btn.querySelector(".section-chev").textContent = expanded ? "▾" : "▸";
 }
 
+/** 当前源的控制台状态查询：session → idle | working | null（未接入控制台）。 */
+function consoleStateOf(session) {
+	return state.consoles.get(`${state.source}:${session.id}`)?.state ?? null;
+}
+
 function renderSessions() {
 	const sessions = visibleSessions();
 	el("source-session-count").textContent = String(sessions.length);
 	const nodes = [];
 	if (state.scope === "all") {
-		for (const group of groupSessions(sessions)) {
+		// 目录中有控制台的排前，其中含活跃对话的更前；组内会话也是控制台优先
+		for (const group of sortGroupsByConsole(groupSessions(sessions), consoleStateOf)) {
+			const consoleStates = group.sessions.map(consoleStateOf).filter(Boolean);
+			const consoleCount = consoleStates.length;
+			const hasWorking = consoleStates.includes("working");
 			// 分组头可点击折叠（deepseek Menu 的 ▸ 箭头语义）：目录名用链接色高亮
-		const collapsed = groupSet().has(group.key);
+			const collapsed = groupSet().has(group.key);
 			nodes.push(
 				h(
 					"button",
@@ -582,13 +593,24 @@ function renderSessions() {
 					},
 					h("span", { class: "project-chev", "aria-hidden": "true", text: "▸" }),
 					h("span", { class: "project-path", text: group.label }),
+					// 收起也能看出该目录接入过控制台：绿点＋个数（实心 = 有活跃对话）
+					consoleCount
+						? h("span", {
+								class: `project-console${hasWorking ? " is-working" : ""}`,
+								role: "img",
+								"aria-label": `本目录 ${consoleCount} 个会话接入控制台${hasWorking ? "，有活跃对话" : ""}`,
+								title: `本目录 ${consoleCount} 个会话接入控制台${hasWorking ? "，有活跃对话进行中" : "（仅已接入）"}`,
+								text: String(consoleCount),
+							})
+						: null,
 					h("span", { class: "project-count", text: String(group.sessions.length) }),
 				),
 			);
-			if (!collapsed) for (const session of group.sessions) nodes.push(sessionItem(session));
+			if (!collapsed) for (const session of sortSessionsByConsole(group.sessions, consoleStateOf)) nodes.push(sessionItem(session));
 		}
 	} else {
-		for (const session of sessions) nodes.push(sessionItem(session));
+		// 本项目范围是平铺列表：同样是控制台优先，再按最近活跃
+		for (const session of sortSessionsByConsole(sessions, consoleStateOf)) nodes.push(sessionItem(session));
 	}
 	sessionList.replaceChildren(...nodes);
 	updateGroupsToggle();
