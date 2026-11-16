@@ -861,6 +861,12 @@ const check = (label, cond, extra = "") => {
 	check("面板头部带工具条：译/⧉/⚙，仍作用于当前展开行", /class="ev-panel-head"[\s\S]*?id="dv-translate"[\s\S]*?id="dv-copy"[\s\S]*?id="dv-settings"/.test(indexSource));
 	check("翻译/复制仍以 dv-body 为正文源（工具条迁移后目标不变）", appSource.includes('el("dv-body").querySelectorAll(".md")') && appSource.includes("function panelCopyText") && appSource.includes("async function translatePanel"));
 	check(
+		"复制菜单向右展开、设置菜单右锚向左展开（按钮位置不同）",
+		/\.ev-panel #dv-copy-root \.menu \{[^}]*left: 0;[^}]*right: auto;/s.test(styleSource) &&
+			/\.ev-panel #dv-settings-root \.menu \{[^}]*left: auto;[^}]*right: 0;/s.test(styleSource) &&
+			!/\.ev-panel \.menu \{/.test(styleSource),
+	);
+	check(
 		"复制菜单四项：原文/译文 × 纯文本/带格式，译文两项未翻译时置灰",
 		["src", "trans", "src-md", "trans-md"].every((mode) => indexSource.includes(`data-copy="${mode}"`)) &&
 			/复制原文/.test(indexSource) &&

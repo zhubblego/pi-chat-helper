@@ -1558,8 +1558,15 @@ body[data-ds-dark-theme] .ev-panel {
 	background: var(--dsw-specific-sidebar-nav-item-active);
 }
 
-/* 面板内菜单：靠右弹（工具按钮贴面板右缘，左锚点会溢出视口） */
-.ev-panel .menu {
+/* 面板内菜单：工具按钮位置不同，锚点分开（默认 .menu 是 left:0 向右展开） */
+/* 复制菜单：按钮在工具条左侧，向右展开 */
+.ev-panel #dv-copy-root .menu {
+	left: 0;
+	right: auto;
+}
+
+/* 设置菜单：按钮贴面板右缘，右锚点向左展开（左锚点会溢出视口） */
+.ev-panel #dv-settings-root .menu {
 	left: auto;
 	right: 0;
 }
