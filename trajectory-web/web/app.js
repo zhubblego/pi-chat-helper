@@ -963,8 +963,8 @@ function setSortMenuOpen(open) {
 }
 
 function updateSortButton() {
+	// 按钮文字固定为「排序」，当前顺序只在悬停提示与菜单勾选里体现
 	const opt = ROUND_ORDER_OPTIONS.find((o) => o.value === state.roundOrder) ?? ROUND_ORDER_OPTIONS[0];
-	el("sort-label").textContent = state.roundOrder === "desc" ? "新→旧" : "旧→新";
 	el("sort-btn").title = `轮次排序（当前：${opt.label}）：「会话开始」不参与排序`;
 }
 
