@@ -51,7 +51,7 @@ Ask pi directly in the browser about any trajectory session — answers come fro
 - `/model` to switch models, `/skill` for skills, three tool profiles (chat-only / read-only / full, approval per turn)
 - Chat threads are stored separately; deleting them never affects trajectory history, and the service listens on loopback only
 
-**Console forwarding** — stay on the web page and drive your agent: questions go straight into a running pi TUI console; the agent works there, answers and tool approvals happen in the console, and you never switch back and forth between the page and the terminal. The sidebar ranks console-attached directories and sessions first, and collapsed directories still show a console marker (green dot plus count; filled = active conversation).
+**Console forwarding** — stay on the web page and drive your agent: questions go straight into a running pi TUI console; the agent works there, answers and tool approvals happen in the console, and you never switch back and forth between the page and the terminal. The sidebar ranks console-attached directories and sessions first, and collapsed directories still show a console marker (the same square as session rows plus a count: outlined = attached, filled = active conversation).
 
 ![Forward target menu](screenshots/forward-menu.png)
 
