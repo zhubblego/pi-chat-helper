@@ -844,14 +844,28 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".focus-badge"),
 	);
 
-	// ---- 会话右键菜单：复制 Session ID＋两步确认删除 ----
+	// ---- 会话右键菜单：复制 Session ID＋两步确认删除（支持多选批量） ----
 	check(
 		"右键菜单首项是复制 Session ID（安全操作在前，删除在后）",
 		appSource.indexOf("session-menu-copy") < appSource.indexOf("session-menu-delete") &&
-			appSource.includes('text: "复制 Session ID"') &&
-			appSource.includes("navigator.clipboard.writeText(String(session.id"),
+			appSource.includes('"复制 Session ID"') &&
+			appSource.includes("navigator.clipboard.writeText(list.map("),
 	);
-	check("复制不设 live 门槛（菜单项无 disabled），删除保留 live 禁用", !appSource.includes('class: "menu-item session-menu-copy",\n\t\t\ttype: "button",\n\t\t\trole: "menuitem",\n\t\t\tdisabled') && appSource.includes("disabled: session.live ? \"disabled\" : null"));
+	check(
+		"会话多选：Shift 范围 / Ctrl（⌘）增删，右键批量删除",
+		appSource.includes("multiSelSessions: new Set()") &&
+			appSource.includes("if (e.shiftKey)") &&
+			appSource.includes("if (e.ctrlKey || e.metaKey)") &&
+			appSource.includes("function selectSessionRange") &&
+			appSource.includes("function toggleMultiSession") &&
+			appSource.includes("function multiSelectedSessions") &&
+			appSource.includes("is-multi") &&
+			appSource.includes("async function deleteSessions") &&
+			appSource.includes("`删除 ${count} 个会话…`") &&
+			appSource.includes("失败 ${failures.length} 个") &&
+			styleSource.includes(".session-item.is-multi"),
+	);
+	check("复制不设 live 门槛（菜单项无 disabled），删除保留 live 禁用", !appSource.includes('class: "menu-item session-menu-copy",\n\t\t\ttype: "button",\n\t\t\trole: "menuitem",\n\t\t\tdisabled') && appSource.includes("const allLive = batch.every((s) => s.live)"));
 
 	// ---- 回归守卫：详情弹窗（居中 modal，工具条随面板常驻作用于当前行） ----
 	check("详情弹窗：行不在（被过滤/折叠）即收起，行在则高亮", appSource.includes("function attachOpenPanel") && appSource.includes('mainInner.querySelector(`.ev[data-eid="${state.openId}"]`)') && appSource.includes('row.classList.add("is-open")'));

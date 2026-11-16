@@ -38,6 +38,7 @@ Also:
 - Multiple agent sources: native pi parsing + Codex trajectory translation; Codex derived sessions jump on click, one click back to the parent
 - Paragraph-by-paragraph translation (Microsoft / Google, no key), bilingual or translation-only; one-click copy
 - Session context menu: copy the session ID; truly delete the session file via right-click (two-step confirm; pi source only, live/running sessions are refused)
+- Session multi-select: Shift to select a range, Ctrl/⌘ to toggle single rows (without switching sessions); right-click a selected row to delete them in bulk (deleted one by one; live/held sessions are reported as individual failures)
 - With multiple pi TUIs open, the session held by the most recently active console gets a "current" badge, so you can spot the live one at a glance
 - Light and dark themes follow the system or pin manually; the URL remembers source, session, and position — refresh restores everything
 

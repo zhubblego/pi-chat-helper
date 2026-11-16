@@ -482,6 +482,11 @@ body {
 	background: var(--dsw-specific-sidebar-nav-item-active);
 }
 
+/* 多选（Shift 范围 / Ctrl 增删）：与当前会话区分，右键批量删除用 */
+.session-item.is-multi {
+	background: var(--dsw-alias-state-business-tertiary);
+}
+
 .session-item.active .session-title {
 	font-weight: 500;
 }

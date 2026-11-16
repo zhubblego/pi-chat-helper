@@ -134,6 +134,9 @@ const state = {
 	consoleCounts: new Map(),
 	// 控制台原始列表（当前源）：未落盘新会话靠 projectPath 归到目录分组
 	consoleRecords: [],
+	// 会话多选（Shift 范围 / Ctrl 增删）：右键可批量删除；普通点击清空
+	multiSelSessions: new Set(),
+	sessionAnchorId: null,
 	consolesSource: null,
 	consolesKey: "",
 	pollingConsoles: false,
@@ -506,13 +509,14 @@ function groupSet() {
 function sessionItem(session) {
 	const title = session.name || session.firstMessage || "(空会话)";
 	const sub = [`#${String(session.id).slice(0, 8)}`, fmtBytes(session.size)].filter(Boolean).join(" · ");
+	const multi = state.multiSelSessions.has(session.id);
 		const consoleInfo = state.consoles.get(`${state.source}:${session.id}`);
 	const consoleState = consoleInfo?.state;
 	const consoleLabel = consoleStatusLabel(consoleState);
 	const focused = state.source === "pi" && session.id === state.focusSessionId;
 	return h(
 		"button",
-		{ class: `session-item${session.id === state.selectedId ? " active" : ""}`, dataset: { id: session.id }, title: session.file ?? "" },
+		{ class: `session-item${session.id === state.selectedId ? " active" : ""}${multi ? " is-multi" : ""}`, dataset: { id: session.id }, title: session.file ?? "" },
 		h(
 			"span",
 			{ class: "session-title" },
@@ -575,12 +579,14 @@ function consoleStateOf(session) {
 
 function renderSessions() {
 	const sessions = visibleSessions();
+	// 已消失的会话（被删/被移除）从多选集里剪掉，避免残留 id 进批量删除
+	const knownIds = new Set(state.sessions.map((s) => s.id));
+	for (const id of state.multiSelSessions) if (!knownIds.has(id)) state.multiSelSessions.delete(id);
 	el("source-session-count").textContent = String(sessions.length);
 	const nodes = [];
 	if (state.scope === "all") {
 		// 新 TUI 首条消息前会话文件未落盘、进不了会话列表：控制台按 projectPath 归到同目录分组，
 		// 否则新开一座控制台要等发出第一条消息才能在目录头上看到 +1
-		const knownIds = new Set(state.sessions.map((s) => s.id));
 		const extraByProject = new Map();
 		for (const rec of state.consoleRecords) {
 			if (knownIds.has(rec.sessionId)) continue;
@@ -2059,6 +2065,8 @@ function switchSource(id) {
 	state.consoles = new Map();
 	state.consoleCounts = new Map();
 	state.consoleRecords = [];
+	state.multiSelSessions.clear();
+	state.sessionAnchorId = null;
 	state.consolesSource = null;
 	state.consolesKey = "";
 	state.folded = new Set();
@@ -2950,8 +2958,53 @@ sessionList.addEventListener("click", (e) => {
 	}
 	const item = e.target.closest(".session-item");
 	if (!item) return;
-	selectSession(item.dataset.id);
+	const id = item.dataset.id;
+	// Shift 范围 / Ctrl（⌘）增删只动多选集，不切会话（避免每次点都重拉数据）
+	if (e.shiftKey) {
+		e.preventDefault();
+		selectSessionRange(id);
+		return;
+	}
+	if (e.ctrlKey || e.metaKey) {
+		e.preventDefault();
+		toggleMultiSession(id);
+		return;
+	}
+	// 普通点击：清空多选集后切会话
+	if (state.multiSelSessions.size) {
+		state.multiSelSessions.clear();
+		renderSessions();
+	}
+	selectSession(id);
 });
+
+/** Ctrl/⌘ 点击：切换单个会话的多选态（并记住下一次 Shift 范围选的锚点）。 */
+function toggleMultiSession(id) {
+	if (state.multiSelSessions.has(id)) state.multiSelSessions.delete(id);
+	else state.multiSelSessions.add(id);
+	state.sessionAnchorId = id;
+	renderSessions();
+}
+
+/** Shift 点击：按当前渲染顺序把锚点到目标的区间参会选中（无锚点时只选目标）。 */
+function selectSessionRange(id) {
+	const ids = [...sessionList.querySelectorAll(".session-item")].map((node) => node.dataset.id);
+	const to = ids.indexOf(id);
+	if (to < 0) return;
+	const from = state.sessionAnchorId ? ids.indexOf(state.sessionAnchorId) : -1;
+	if (from < 0) {
+		state.multiSelSessions.add(id);
+		state.sessionAnchorId = id;
+	} else {
+		for (let i = Math.min(from, to); i <= Math.max(from, to); i++) state.multiSelSessions.add(ids[i]);
+	}
+	renderSessions();
+}
+
+/** 多选中的会话（按会话列表原顺序，方便删除时按时间先后报错）。 */
+function multiSelectedSessions() {
+	return state.sessions.filter((s) => state.multiSelSessions.has(s.id));
+}
 
 // ---------------------------------------------------------------------------
 // 会话右键菜单（仅 pi 源）：复制 Session ID＋真删除会话文件（删除两步确认防误触）
@@ -2986,6 +3039,14 @@ function openSessionMenu(x, y, session) {
 	closeSessionMenu();
 	// codex 源不支持删除：不弹菜单（右键保持浏览器默认菜单）
 	if (state.source !== "pi") return;
+	// 右键的会话在多选集里→批量操作；否则清掉多选，按单个处理
+	const batch = state.multiSelSessions.has(session.id) && state.multiSelSessions.size > 1 ? multiSelectedSessions() : [session];
+	if (batch.length === 1 && state.multiSelSessions.size) {
+		state.multiSelSessions.clear();
+		renderSessions();
+	}
+	const count = batch.length;
+	const allLive = batch.every((s) => s.live);
 	sessionMenu = h(
 		"div",
 		{ class: "session-menu", role: "menu", "aria-label": "会话操作" },
@@ -2993,18 +3054,22 @@ function openSessionMenu(x, y, session) {
 			class: "menu-item session-menu-copy",
 			type: "button",
 			role: "menuitem",
-			title: `复制完整会话 ID：${session.id}`,
-			text: "复制 Session ID",
-			onClick: () => void copySessionId(session),
+			title: count > 1 ? `复制 ${count} 个完整会话 ID（每行一个）` : `复制完整会话 ID：${session.id}`,
+			text: count > 1 ? `复制 ${count} 个 Session ID` : "复制 Session ID",
+			onClick: () => void copySessionId(batch),
 		}),
 		h("button", {
 			class: "menu-item session-menu-delete",
 			type: "button",
 			role: "menuitem",
-			disabled: session.live ? "disabled" : null,
-			title: session.live ? "会话仍在写入（30 秒内有活动），稍后再删" : "从磁盘删除会话文件（不可恢复）",
-			text: "删除会话…",
-			onClick: () => renderSessionMenuConfirm(session),
+			disabled: allLive ? "disabled" : null,
+			title: allLive
+				? "选中的会话都仍在写入（30 秒内有活动），稍后再删"
+				: count > 1
+					? `删除 ${count} 个会话文件（不可恢复；运行中/控制台占用的会拒绝）`
+					: "从磁盘删除会话文件（不可恢复）",
+			text: count > 1 ? `删除 ${count} 个会话…` : "删除会话…",
+			onClick: () => renderSessionMenuConfirm(batch),
 		}),
 	);
 	document.body.append(sessionMenu);
@@ -3013,13 +3078,16 @@ function openSessionMenu(x, y, session) {
 }
 
 /** 第二步确认：正文 + 取消/删除；默认焦点在取消（防回车误删）。 */
-function renderSessionMenuConfirm(session) {
+function renderSessionMenuConfirm(batch) {
 	if (!sessionMenu) return;
+	const list = Array.isArray(batch) ? batch : [batch];
+	const names = list.slice(0, 3).map(sessionMenuTitle).join("、");
+	const text =
+		list.length > 1
+			? `真删除这 ${list.length} 个会话（${names}${list.length > 3 ? " 等" : ""}）？会话文件将从磁盘移除，不可恢复。`
+			: `真删除「${names}」？会话文件将从磁盘移除，不可恢复。`;
 	sessionMenu.replaceChildren(
-		h("div", {
-			class: "session-menu-confirm-text",
-			text: `真删除「${sessionMenuTitle(session)}」？会话文件将从磁盘移除，不可恢复。`,
-		}),
+		h("div", { class: "session-menu-confirm-text", text }),
 		h(
 			"div",
 			{ class: "session-menu-confirm-row" },
@@ -3027,8 +3095,8 @@ function renderSessionMenuConfirm(session) {
 			h("button", {
 				class: "session-menu-confirm-ok",
 				type: "button",
-				text: "删除",
-				onClick: () => void deleteSession(session),
+				text: list.length > 1 ? `删除 ${list.length} 个` : "删除",
+				onClick: () => void deleteSessions(list),
 			}),
 		),
 	);
@@ -3037,37 +3105,50 @@ function renderSessionMenuConfirm(session) {
 	positionSessionMenu(sessionMenuAt.x, sessionMenuAt.y);
 }
 
-/** 复制完整会话 ID 到剪贴板（安全操作，不设 live 门槛）；失败走同步栏提示。 */
-async function copySessionId(session) {
+/** 复制会话 ID 到剪贴板（多选时每行一个）；失败走同步栏提示。 */
+async function copySessionId(batch) {
+	const list = Array.isArray(batch) ? batch : [batch];
 	closeSessionMenu();
 	try {
-		await navigator.clipboard.writeText(String(session.id ?? ""));
-		setSync(`已复制 Session ID：${String(session.id).slice(0, 8)}…`, "ok");
+		await navigator.clipboard.writeText(list.map((s) => String(s.id ?? "")).join("\n"));
+		setSync(list.length > 1 ? `已复制 ${list.length} 个 Session ID` : `已复制 Session ID：${String(list[0].id).slice(0, 8)}…`, "ok");
 	} catch (err) {
 		setSync(`复制失败：${err.message}`, "warn");
 	}
 }
 
-async function deleteSession(session) {
-	try {
-		const res = await fetch("/api/session/delete", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ source: state.source, id: session.id }),
-		});
-		if (!res.ok) {
-			const data = await res.json().catch(() => null);
-			throw new Error(data?.error ?? `HTTP ${res.status}`);
-		}
-	} catch (err) {
-		setSync(`删除失败：${err.message}`, "warn");
-		return;
-	}
+/** 删除一批会话（逐个请求，服务端会拒绝运行中/被占用的）；部分失败照样刷新并报告。 */
+async function deleteSessions(batch) {
+	const list = Array.isArray(batch) ? batch : [batch];
 	closeSessionMenu();
-	setSync(`已删除会话 #${String(session.id).slice(0, 8)}`, "ok");
+	const deleted = [];
+	const failures = [];
+	for (const session of list) {
+		try {
+			const res = await fetch("/api/session/delete", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ source: state.source, id: session.id }),
+			});
+			if (!res.ok) {
+				const data = await res.json().catch(() => null);
+				throw new Error(data?.error ?? `HTTP ${res.status}`);
+			}
+			deleted.push(session);
+		} catch (err) {
+			failures.push(`${sessionMenuTitle(session)}：${err.message}`);
+		}
+	}
+	// 只把确实删掉的从多选集里移除（全部失败的保留，便于重试/取消）
+	for (const session of deleted) state.multiSelSessions.delete(session.id);
+	const parts = [];
+	if (deleted.length) parts.push(`已删除 ${deleted.length} 个会话`);
+	if (failures.length) parts.push(`失败 ${failures.length} 个（${failures[0]}）`);
+	if (parts.length) setSync(parts.join("；"), failures.length ? "warn" : "ok");
+	renderSessions();
 	// 删的是当前会话：借 pollSession 的 404 分支清理选中并回落默认；否则只刷新列表
-	if (session.id === state.selectedId) pollSession(true);
-	else pollSessions(true);
+	if (deleted.some((s) => s.id === state.selectedId)) pollSession(true);
+	else if (deleted.length) pollSessions(true);
 }
 
 sessionList.addEventListener("contextmenu", (e) => {
