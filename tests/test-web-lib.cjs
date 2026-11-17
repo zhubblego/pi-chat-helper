@@ -812,6 +812,9 @@ const check = (label, cond, extra = "") => {
 			knowledgeSource.includes("ev-panel") &&
 			knowledgeSource.includes("kb-note-overlay") &&
 			knowledgeSource.includes("openNote(note.id)") &&
+			knowledgeSource.includes("移动") &&
+			knowledgeSource.includes("moveNote(") &&
+			!knowledgeSource.includes("kb-detail-actions") &&
 			!knowledgeSource.includes("wise-") &&
 			!knowledgeCss.includes(".kb-side {") &&
 			!knowledgeCss.includes(".kb-detail {"),

@@ -1009,6 +1009,16 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		return { id, collectionId };
 	}
 
+	/** 移动笔记到另一个知识库（一级目录）。 */
+	function moveKnowledgeNote(id, collectionId) {
+		assertOpen();
+		const target = String(collectionId ?? "");
+		if (!db.prepare("SELECT id FROM knowledge_collection WHERE id = ?").get(target)) throw new Error("知识库不存在");
+		const result = db.prepare("UPDATE knowledge_note SET collection_id = ? WHERE id = ?").run(target, String(id ?? ""));
+		if (!Number(result.changes)) throw new Error("笔记不存在");
+		return { id: String(id ?? ""), collectionId: target };
+	}
+
 	function deleteKnowledgeNote(id) {
 		assertOpen();
 		const result = db.prepare("DELETE FROM knowledge_note WHERE id = ?").run(String(id ?? ""));
@@ -1048,6 +1058,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		renameKnowledgeCollection,
 		deleteKnowledgeCollection,
 		addKnowledgeNote,
+		moveKnowledgeNote,
 		deleteKnowledgeNote,
 		migrateLegacy,
 		close,

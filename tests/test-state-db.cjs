@@ -274,7 +274,10 @@ function writeLines(file, lines) {
 		const after = state.listKnowledge();
 		check("知识库：删除目录连同笔记副本一起删", removed.removed === 1 && after.notes.length === 0 && after.collections.length === 1);
 		check("知识库：暂存箱不可删", throws(() => state.deleteKnowledgeCollection("inbox")));
-		const extra = state.addKnowledgeNote({ source: "pi", sessionId: "s1", eventId: "e2:p0", kind: "answer", contentText: "副本正文" });
+		const moved = state.addKnowledgeNote({ source: "pi", sessionId: "s1", eventId: "e2:p0", kind: "answer", contentText: "副本正文" });
+		check("知识库：笔记可在目录间移动", state.moveKnowledgeNote(moved.id, state.listKnowledge().collections[0].id).collectionId === "inbox");
+		check("知识库：移动到不存在的目录被拒", throws(() => state.moveKnowledgeNote(moved.id, "nope")));
+		const extra = moved;
 		check("知识库：删除笔记只删副本", state.deleteKnowledgeNote(extra.id).deleted === true && state.listKnowledge().notes.length === 0);
 		check("知识库：缺字段/空正文/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.addKnowledgeNote({ source: "pi", sessionId: "s", eventId: "e", kind: "answer" })) && throws(() => state.createKnowledgeCollection("  ")));
 	}

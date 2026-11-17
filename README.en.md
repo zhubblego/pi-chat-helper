@@ -66,7 +66,7 @@ Index-style notes distilled from trajectories: jump back to the source event, ne
 
 - Detail toolbar "☆ Save as note" → pick a collection (default Inbox)
 - Two-column knowledge page: left = collections (＋ new, right-click rename/delete), main = search + note rows (checkbox/kind/excerpt/source), full width
-- Click a note → in-page panel styled like the trajectory detail (no navigation); right-click a note row to delete; check notes → “add to chat” appends the note text to the chat composer
+- Click a note → in-page panel styled like the trajectory detail (no navigation; copy/close only); right-click a note row → “Move → collection” or delete; check notes → “add to chat” appends the note text to the chat composer
 
 ### TUI question panel · question-panel
 

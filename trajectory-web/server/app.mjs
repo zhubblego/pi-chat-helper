@@ -746,6 +746,10 @@ export function createTrajectoryServer(options) {
 						sendJson(res, 200, { ok: true, note: stateDb.addKnowledgeNote(body) });
 						return;
 					}
+					if (req.method === "PATCH") {
+						sendJson(res, 200, { ok: true, ...stateDb.moveKnowledgeNote(body.id, body.collectionId) });
+						return;
+					}
 					if (req.method === "DELETE") {
 						sendJson(res, 200, { ok: true, ...stateDb.deleteKnowledgeNote(body.id) });
 						return;

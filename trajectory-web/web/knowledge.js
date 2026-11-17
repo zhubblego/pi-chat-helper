@@ -122,6 +122,16 @@ async function deleteCollection(id) {
 	}
 }
 
+async function moveNote(id, collectionId) {
+	update({ menu: null });
+	try {
+		await api("/api/knowledge/note", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, collectionId }) });
+		await load();
+	} catch (err) {
+		update({ error: err.message });
+	}
+}
+
 async function deleteNote(id) {
 	try {
 		await api("/api/knowledge/note", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
@@ -199,7 +209,37 @@ function Sidebar() {
 								<span class="menu-item-label">确认删除知识库及其笔记副本</span>
 							</button>`
 						: s.menu.noteId
-							? html`<button class="menu-item" type="button" role="menuitem" onClick=${() => void deleteNote(s.menu.noteId)}>
+							? html`<div class="kb-submenu-wrap">
+									<button
+										class="menu-item kb-submenu-parent"
+										type="button"
+										role="menuitem"
+										aria-haspopup="menu"
+										aria-expanded=${s.menu.sub ? "true" : "false"}
+										onMouseEnter=${() => update({ menu: { ...s.menu, sub: true } })}
+										onClick=${() => update({ menu: { ...s.menu, sub: true } })}
+									>
+										<span class="menu-item-label">移动</span>
+										<span class="kb-submenu-arrow" aria-hidden="true">▸</span>
+									</button>
+									${s.menu.sub
+										? html`<div class="menu kb-submenu" role="menu" aria-label="移动到知识库">
+												${s.collections.map(
+													(collection) => html`<button
+														key=${collection.id}
+														class="menu-item"
+														type="button"
+														role="menuitem"
+														aria-checked=${s.notes.find((note) => note.id === s.menu.noteId)?.collectionId === collection.id ? "true" : "false"}
+														onClick=${() => void moveNote(s.menu.noteId, collection.id)}
+													>
+														<span class="menu-item-label">${collection.name}</span>
+													</button>`,
+												)}
+											</div>`
+										: null}
+								</div>
+								<button class="menu-item" type="button" role="menuitem" onClick=${() => void deleteNote(s.menu.noteId)}>
 									<span class="menu-item-label">删除笔记</span>
 								</button>`
 							: html`<button class="menu-item" type="button" role="menuitem" onClick=${() => {
@@ -330,10 +370,6 @@ function NotePanel({ note, onClose }) {
 				)}
 			</div>
 			<div class="dv-body" dangerouslySetInnerHTML=${{ __html: String(note.contentHtml ?? "") }} />
-			<div class="kb-detail-actions">
-				<button class="kb-btn" type="button" onClick=${() => void bridgeRef?.addToChat([note])}>加入对话</button>
-				<button class="kb-btn is-danger" type="button" onClick=${() => void deleteNote(note.id)}>删除笔记</button>
-			</div>
 			<span class="ev-panel-resize" aria-hidden="true"></span>
 		</article>
 	</div>`;

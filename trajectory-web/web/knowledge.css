@@ -281,21 +281,37 @@
 	padding-bottom: 8px;
 }
 
-.kb-note-overlay .kb-detail-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	padding: 0 16px 14px;
-	border-top: 1px solid var(--dsw-alias-border-l1);
-	padding-top: 12px;
-}
-
 /* 列表与详情里正文允许横向滚动（代码块不比轨迹页窄） */
 .kb-note-overlay .dv-body pre {
 	overflow-x: auto;
 }
 
-/* 笔记右键菜单层级 */
+/* 笔记右键菜单层级；「移动」子菜单向右展开 */
 .kb-menu {
 	z-index: 500;
+}
+
+.kb-submenu-wrap {
+	position: relative;
+}
+
+.kb-submenu-parent {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.kb-submenu-arrow {
+	font-size: 10px;
+	opacity: 0.7;
+}
+
+.kb-submenu {
+	position: absolute;
+	left: 100%;
+	top: -4px;
+	min-width: 140px;
+	margin-left: 4px;
+	z-index: 520;
 }
