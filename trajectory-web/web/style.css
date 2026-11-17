@@ -2040,6 +2040,11 @@ body[data-ds-dark-theme] .ev-panel {
 	padding: 14px;
 }
 
+/* 消息条目不参与收缩：.chat-tool 带 overflow:hidden，在 flex 列里会被压成 2px 细条（多工具调用时「挤到一起」） */
+.chat-list > * {
+	flex: none;
+}
+
 .chat-empty {
 	margin: auto;
 	max-width: 320px;
