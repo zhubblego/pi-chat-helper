@@ -7,7 +7,7 @@
  * 笔记 = 指向轨迹事件的索引（source/session/event），不复制正文；
  * 删除笔记/知识库只删索引链接，不碰会话内容。
  */
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { h, render } from "preact";
 import htm from "htm";
 
@@ -222,6 +222,7 @@ function Sidebar() {
 // ---------------------------------------------------------------- 主列：工具条 + 搜索 + 笔记行
 
 function DetailModal({ note, onClose }) {
+	const panelRef = useRef(null);
 	useEffect(() => {
 		const key = (event) => {
 			if (event.key === "Escape") onClose();
@@ -229,30 +230,93 @@ function DetailModal({ note, onClose }) {
 		document.addEventListener("keydown", key);
 		return () => document.removeEventListener("keydown", key);
 	}, [onClose]);
-	return html`<div class="kb-overlay" role="presentation" onPointerDown=${(event) => {
-		if (event.target === event.currentTarget) onClose();
-	}}>
-		<article class="kb-modal" role="dialog" aria-modal="false" aria-label="笔记详情">
-			<header class="kb-modal-head">
-				<span class="kb-kind">${KIND_LABEL[note.kind] ?? note.kind}</span>
-				<button class="kb-icon-btn" type="button" aria-label="关闭详情" onClick=${onClose}>✕</button>
+	// 与轨迹详情一致：头部按住拖动、右下角斜纹把手缩放；位置尺寸在本次页面内保留
+	useEffect(() => {
+		const panel = panelRef.current;
+		if (!panel) return undefined;
+		const box = panelBox;
+		if (box.w) panel.style.width = `${box.w}px`;
+		if (box.h) panel.style.height = `${box.h}px`;
+		panel.style.transform = `translate(${box.x}px, ${box.y}px)`;
+		const drag = (mode) => (event) => {
+			if (event.button !== undefined && event.button !== 0) return;
+			const startX = event.clientX;
+			const startY = event.clientY;
+			const rect = panel.getBoundingClientRect();
+			const base = { x: box.x, y: box.y, w: rect.width, h: rect.height };
+			const move = (ev) => {
+				const dx = ev.clientX - startX;
+				const dy = ev.clientY - startY;
+				if (mode === "move") {
+					box.x = base.x + dx;
+					box.y = base.y + dy;
+					panel.style.transform = `translate(${box.x}px, ${box.y}px)`;
+				} else {
+					box.w = Math.max(480, base.w + dx);
+					box.h = Math.max(240, base.h + dy);
+					panel.style.width = `${box.w}px`;
+					panel.style.height = `${box.h}px`;
+				}
+			};
+			const up = () => {
+				document.removeEventListener("pointermove", move);
+				document.removeEventListener("pointerup", up);
+			};
+			document.addEventListener("pointermove", move);
+			document.addEventListener("pointerup", up);
+			event.preventDefault();
+		};
+		const head = panel.querySelector(".ev-panel-head");
+		const resize = panel.querySelector(".ev-panel-resize");
+		const onHead = (event) => {
+			if (event.target instanceof Element && event.target.closest("button")) return;
+			drag("move")(event);
+		};
+		const onResize = drag("resize");
+		head?.addEventListener("pointerdown", onHead);
+		resize?.addEventListener("pointerdown", onResize);
+		return () => {
+			head?.removeEventListener("pointerdown", onHead);
+			resize?.removeEventListener("pointerdown", onResize);
+		};
+	}, [note.id]);
+	return html`<div class="ev-overlay kb-note-overlay">
+		<article class="ev-panel" role="dialog" aria-modal="false" aria-label="笔记详情" ref=${panelRef}>
+			<header class="ev-panel-head">
+				<span class="ev-panel-grip" aria-hidden="true">⠿</span>
+				<div class="ev-panel-tools">
+					<button class="dv-tool-btn" type="button" title="打开轨迹详情" aria-label="打开轨迹详情" onClick=${() => bridgeRef?.openEvent(note)}>↗</button>
+					<button class="dv-tool-btn" type="button" title="删除笔记（只删链接）" aria-label="删除笔记" onClick=${() => void deleteNote(note.id)}>✕</button>
+				</div>
+				<div class="ev-panel-close">
+					<button class="dv-tool-btn" type="button" title="关闭" aria-label="关闭详情" onClick=${onClose}>✕</button>
+				</div>
 			</header>
-			<h2>${note.title || note.excerpt || note.eventId}</h2>
-			<p class="kb-detail-excerpt">${note.excerpt || "（无摘要）"}</p>
-			<dl class="kb-kv">
-				<dt>来源</dt><dd>${note.source}</dd>
-				<dt>会话</dt><dd>${shortId(note.sessionId)}</dd>
-				<dt>事件</dt><dd>${note.eventId}</dd>
-				<dt>保存</dt><dd>${stamp(note.createdAt)}</dd>
-			</dl>
-			<div class="kb-detail-actions">
-				<button class="kb-btn is-primary" type="button" onClick=${() => bridgeRef?.openEvent(note)}>打开轨迹详情</button>
-				<button class="kb-btn is-danger" type="button" onClick=${() => void deleteNote(note.id)}>删除笔记</button>
+			<div class="dv-meta">
+				<span class="chip"><span>类型</span><b>${KIND_LABEL[note.kind] ?? note.kind}</b></span>
+				<span class="chip"><span>来源</span><b>${note.source}</b></span>
+				<span class="chip"><span>会话</span><b>#${shortId(note.sessionId)}</b></span>
+				<span class="chip"><span>事件</span><b>${note.eventId}</b></span>
+				<span class="chip"><span>保存</span><b>${stamp(note.createdAt)}</b></span>
 			</div>
-			<p class="kb-hint">笔记只保存指向轨迹的索引；删除只移除链接，不改动会话内容。</p>
+			<div class="dv-body">
+				<h4>标题</h4>
+				<div class="kv"><span>标题</span><b>${note.title || note.eventId}</b></div>
+				<h4>摘要</h4>
+				<div class="kv"><span>摘要</span><b>${note.excerpt || "（无摘要）"}</b></div>
+				<p class="kb-hint">笔记只保存指向轨迹的索引；删除只移除链接，不改动会话内容。</p>
+				<div class="kb-detail-actions">
+					<button class="kb-btn is-primary" type="button" onClick=${() => bridgeRef?.openEvent(note)}>打开轨迹详情</button>
+					<button class="kb-btn is-danger" type="button" onClick=${() => void deleteNote(note.id)}>删除笔记</button>
+				</div>
+			</div>
+			<span class="ev-panel-resize" aria-hidden="true"></span>
 		</article>
 	</div>`;
 }
+
+/** 笔记详情面板的位移/尺寸（与轨迹详情同思路：本页面内保留，关闭重开不丢）。 */
+const panelBox = { x: 0, y: 0, w: 0, h: 0 };
 
 function Main() {
 	const s = useStore();
@@ -278,7 +342,6 @@ function Main() {
 		<div class="kb-toolbar">
 			<div>
 				<h2>${activeCollection?.name ?? "知识库"}</h2>
-				<p>${activeCollection?.builtin ? "默认暂存箱：轨迹详情「保存为笔记」会先进这里" : "只存轨迹索引，不复制正文"}</p>
 			</div>
 			${s.selected.size
 				? html`<button class="kb-btn is-primary" type="button" onClick=${() => bridgeRef?.addToChat(s.notes.filter((note) => s.selected.has(note.id)))}>

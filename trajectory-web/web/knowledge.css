@@ -267,84 +267,21 @@
 	font-size: 12px;
 }
 
-/* ------------------------------------------------ 详情弹窗 */
+/* ------------------------------------------------ 笔记详情：复用轨迹详情的 .ev-overlay/.ev-panel 样式 */
 
-.kb-overlay {
-	position: fixed;
-	inset: 0;
-	z-index: 400;
-	display: grid;
-	place-items: center;
-	background: rgba(0, 0, 0, 0.18);
+.kb-note-overlay {
+	z-index: 320;
 }
 
-.kb-modal {
-	width: min(560px, 92vw);
-	max-height: 80vh;
-	overflow: auto;
-	padding: 20px 22px;
-	border-radius: var(--dsw-radius-lg);
-	background: var(--dsw-alias-bg-layer-2);
-	box-shadow: var(--dsw-elevation-prominent);
-}
-
-.kb-modal-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-}
-
-.kb-modal h2 {
-	margin: 10px 0;
-	font-size: 18px;
-	line-height: 1.4;
-	word-break: break-word;
-}
-
-.kb-icon-btn {
-	width: 24px;
-	height: 24px;
-	border: 0;
-	border-radius: var(--dsw-radius-sm);
-	background: transparent;
-	color: var(--dsw-alias-label-tertiary);
-	cursor: pointer;
-}
-
-.kb-icon-btn:hover {
-	background: var(--dsw-specific-sidebar-nav-item-hover);
-	color: var(--dsw-alias-label-primary);
-}
-
-.kb-detail-excerpt {
-	color: var(--dsw-alias-label-secondary);
-	font-size: 13px;
-	line-height: 1.7;
-}
-
-.kb-kv {
-	display: grid;
-	grid-template-columns: 56px 1fr;
-	gap: 6px 10px;
-	margin: 18px 0;
-	font-size: 12px;
-}
-
-.kb-kv dt {
-	color: var(--dsw-alias-label-tertiary);
-}
-
-.kb-kv dd {
-	margin: 0;
-	font-family: var(--ds-font-family-code);
-	word-break: break-all;
+.kb-note-overlay .dv-body {
+	max-height: none;
 }
 
 .kb-detail-actions {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
-	margin: 18px 0 12px;
+	margin: 16px 0 8px;
 }
 
 .kb-hint {

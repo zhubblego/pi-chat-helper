@@ -802,9 +802,10 @@ const check = (label, cond, extra = "") => {
 			knowledgeSource.includes("重命名知识库") &&
 			knowledgeSource.includes("删除知识库") &&
 			knowledgeSource.includes("打开轨迹详情") &&
-			knowledgeSource.includes("kb-overlay") &&
-			knowledgeSource.includes("kb-modal") &&
-			!knowledgeSource.includes("kb-detail\"") &&
+			knowledgeSource.includes("ev-panel") &&
+			knowledgeSource.includes("kb-note-overlay") &&
+			knowledgeSource.includes("ev-panel-resize") &&
+			knowledgeCss.includes(".kb-note-overlay") &&
 			!knowledgeSource.includes("wise-") &&
 			!knowledgeCss.includes(".kb-side {") &&
 			!knowledgeCss.includes(".kb-detail {"),
