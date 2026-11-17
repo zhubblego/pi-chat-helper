@@ -410,6 +410,11 @@ function Main() {
 
 let mounted = null;
 
+/** 收起笔记详情面板（离开知识工作区时调用）。 */
+export function closeNoteDetail() {
+	if (store.openNote) update({ openNote: null });
+}
+
 /** 重新拉取知识库（切到知识页、保存笔记后调用，避免列表停在旧数据）。 */
 export function refreshKnowledge() {
 	return load();

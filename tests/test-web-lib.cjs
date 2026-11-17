@@ -797,6 +797,9 @@ const check = (label, cond, extra = "") => {
 			indexSource.includes('href="/knowledge.css"') &&
 			appSource.includes('mountKnowledge(el("knowledge-side-root"), el("knowledge-root"), knowledgeBridge())') &&
 			appSource.includes('el("agent-rail").hidden = id === "knowledge"') &&
+			appSource.includes("else closePanel()") &&
+			appSource.includes('if (id !== "knowledge") closeNoteDetail()') &&
+			knowledgeSource.includes("export function closeNoteDetail"),
 			appSource.includes("void refreshKnowledge()") &&
 			knowledgeSource.includes("export function refreshKnowledge") &&
 			appSource.includes("function addNotesToChat") &&

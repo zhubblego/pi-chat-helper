@@ -47,7 +47,7 @@ import {
 	toggleAllTools,
 } from "./lib.js";
 import { chatSessionRef, consoleStatusLabel, pruneContextIds } from "./chat-lib.js";
-import { mountKnowledge, refreshKnowledge } from "./knowledge.js";
+import { closeNoteDetail, mountKnowledge, refreshKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
 import { clearLegacyGlobalPrefs, normalizeGlobalPrefs, normalizeToolsPrefs, readLegacyGlobalPrefs } from "./prefs.js";
 import { loadSessionPrefs, updateSessionPrefs } from "./session-prefs.js";
@@ -3459,6 +3459,9 @@ function switchWorkspace(id) {
 	closeSessionMenu();
 	setSourceMenuOpen(false);
 	if (id === "trace") main.scrollTop = 0;
+	// 详情面板属于轨迹工作区：切到知识/任务时收起，避免浮在别的页面上
+	else closePanel();
+	if (id !== "knowledge") closeNoteDetail();
 	// 知识工作区：左列换成知识库目录（对话来源栏收起），主列是笔记列表
 	el("agent-rail").hidden = id === "knowledge";
 	if (id === "knowledge") {
