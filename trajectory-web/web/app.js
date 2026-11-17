@@ -47,7 +47,7 @@ import {
 	toggleAllTools,
 } from "./lib.js";
 import { chatSessionRef, consoleStatusLabel, pruneContextIds } from "./chat-lib.js";
-import { mountKnowledge } from "./knowledge.js";
+import { mountKnowledge, refreshKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
 import { clearLegacyGlobalPrefs, normalizeGlobalPrefs, normalizeToolsPrefs, readLegacyGlobalPrefs } from "./prefs.js";
 import { loadSessionPrefs, updateSessionPrefs } from "./session-prefs.js";
@@ -2599,6 +2599,7 @@ async function saveNoteToKnowledge(collectionId) {
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
 		setSaveMenuOpen(false);
 		setSync("已保存为笔记（索引）", "ok");
+		void refreshKnowledge();
 	} catch (err) {
 		setSync(`保存笔记失败：${err.message}`, "warn");
 	}
@@ -3423,7 +3424,11 @@ function switchWorkspace(id) {
 	if (id === "trace") main.scrollTop = 0;
 	// 知识工作区：左列换成知识库目录（对话来源栏收起），主列是笔记列表
 	el("agent-rail").hidden = id === "knowledge";
-	if (id === "knowledge") mountKnowledge(el("knowledge-side-root"), el("knowledge-root"), knowledgeBridge());
+	if (id === "knowledge") {
+		mountKnowledge(el("knowledge-side-root"), el("knowledge-root"), knowledgeBridge());
+		// 每次进入知识页都重拉：保存笔记/删除后不需要手动刷新
+		void refreshKnowledge();
+	}
 }
 
 document.querySelectorAll(".workspace-tab").forEach((tab) => {

@@ -799,6 +799,8 @@ const check = (label, cond, extra = "") => {
 			appSource.includes('el("agent-rail").hidden = id === "knowledge"') &&
 			appSource.includes("function openNoteInTrace") &&
 			appSource.includes("function addNotesToChat") &&
+			appSource.includes("void refreshKnowledge()") &&
+			knowledgeSource.includes("export function refreshKnowledge"),
 			knowledgeSource.includes("重命名知识库") &&
 			knowledgeSource.includes("删除知识库") &&
 			knowledgeSource.includes("打开轨迹详情") &&

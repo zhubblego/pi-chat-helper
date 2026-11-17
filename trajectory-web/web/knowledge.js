@@ -383,6 +383,11 @@ function Main() {
 
 let mounted = null;
 
+/** 重新拉取知识库（切到知识页、保存笔记后调用，避免列表停在旧数据）。 */
+export function refreshKnowledge() {
+	return load();
+}
+
 /** 挂载知识页：sideRoot＝左侧栏（目录），mainRoot＝主列（笔记列表）。 */
 export function mountKnowledge(sideRoot, mainRoot, bridge) {
 	bridgeRef = bridge;
