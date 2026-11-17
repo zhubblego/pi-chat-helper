@@ -613,17 +613,18 @@ export function createTrajectoryServer(options) {
 			}
 			const pathname = url.pathname;
 			const isChatPrefix = pathname.startsWith("/api/chat/");
+			const isKnowledgeWrite = pathname === "/api/knowledge/collection" || pathname === "/api/knowledge/note";
 			const gate = requestGate(
 				req,
 				isChatPrefix,
-				pathname === "/api/prefs" || pathname === "/api/prefs/session" || pathname === "/api/session/delete",
+				pathname === "/api/prefs" || pathname === "/api/prefs/session" || pathname === "/api/session/delete" || isKnowledgeWrite,
 			);
 			if (gate) {
 				sendJson(res, gate.status, { error: gate.error });
 				return;
 			}
 			if (req.method === "POST") {
-				// 只开放翻译、裁剪、删除、偏好与对话；其余 POST 一律 405
+				// 只开放翻译、裁剪、删除、偏好、知识库与对话；其余 POST 一律 405
 				if (
 					pathname !== "/api/translate" &&
 					pathname !== "/api/context-edit" &&
@@ -631,8 +632,15 @@ export function createTrajectoryServer(options) {
 					pathname !== "/api/session/delete" &&
 					pathname !== "/api/prefs" &&
 					pathname !== "/api/prefs/session" &&
+					!isKnowledgeWrite &&
 					!CHAT_POSTS.has(pathname)
 				) {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+			} else if (req.method === "PATCH" || req.method === "DELETE") {
+				// 只有知识库支持 PATCH/DELETE（重命名、删除目录与笔记）
+				if (!isKnowledgeWrite) {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
 				}
@@ -650,6 +658,87 @@ export function createTrajectoryServer(options) {
 					scope: options.scope ?? null,
 				});
 				return;
+			}
+			if (pathname === "/api/knowledge") {
+				// 知识库：目录 + 笔记索引（笔记只存指向轨迹事件的引用，不存正文副本）
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				if (req.method !== "GET" && req.method !== "HEAD") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				sendJson(res, 200, stateDb.listKnowledge());
+				return;
+			}
+			if (pathname === "/api/knowledge/collection") {
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				if (!body || typeof body !== "object" || Array.isArray(body)) {
+					sendJson(res, 400, { error: "请求体必须是对象" });
+					return;
+				}
+				try {
+					if (req.method === "POST") {
+						sendJson(res, 200, { ok: true, collection: stateDb.createKnowledgeCollection(body.name) });
+						return;
+					}
+					if (req.method === "PATCH") {
+						sendJson(res, 200, { ok: true, collection: stateDb.renameKnowledgeCollection(body.id, body.name) });
+						return;
+					}
+					if (req.method === "DELETE") {
+						sendJson(res, 200, { ok: true, ...stateDb.deleteKnowledgeCollection(body.id) });
+						return;
+					}
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+					return;
+				}
+			}
+			if (pathname === "/api/knowledge/note") {
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				if (!body || typeof body !== "object" || Array.isArray(body)) {
+					sendJson(res, 400, { error: "请求体必须是对象" });
+					return;
+				}
+				try {
+					if (req.method === "POST") {
+						sendJson(res, 200, { ok: true, note: stateDb.addKnowledgeNote(body) });
+						return;
+					}
+					if (req.method === "DELETE") {
+						sendJson(res, 200, { ok: true, ...stateDb.deleteKnowledgeNote(body.id) });
+						return;
+					}
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+					return;
+				}
 			}
 			if (pathname === "/api/prefs/session") {
 				if (!stateDb?.capabilities?.ok) {

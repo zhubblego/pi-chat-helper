@@ -245,6 +245,25 @@ function writeLines(file, lines) {
 	check("不可用：migrateLegacy 跳过", bad.migrateLegacy().skipped === true);
 	bad.close();
 
+	// ---- 知识库：目录 CRUD、笔记索引、删除目录时笔记移入暂存箱 ----
+	{
+		const kb = state.listKnowledge();
+		check("知识库：默认有暂存箱（builtin）", kb.collections.length === 1 && kb.collections[0].builtin && kb.collections[0].name === "暂存箱", JSON.stringify(kb.collections));
+		const created = state.createKnowledgeCollection("研究");
+		check("知识库：新建目录", created.id.startsWith("kb-") && created.name === "研究" && created.count === 0);
+		check("知识库：重命名目录", state.renameKnowledgeCollection(created.id, "研究资料").name === "研究资料");
+		const note = state.addKnowledgeNote({ collectionId: created.id, source: "pi", sessionId: "s1", eventId: "e1:p0", kind: "answer", title: "结论", excerpt: "摘要" });
+		check("知识库：写入笔记索引（只存引用）", note.collectionId === created.id);
+		const withNote = state.listKnowledge();
+		check("知识库：列表带笔记与计数", withNote.notes.length === 1 && withNote.collections.find((c) => c.id === created.id).count === 1);
+		const removed = state.deleteKnowledgeCollection(created.id);
+		const after = state.listKnowledge();
+		check("知识库：删除目录时笔记移入暂存箱", removed.moved === 1 && after.notes[0].collectionId === "inbox" && after.collections.length === 1);
+		check("知识库：暂存箱不可删", throws(() => state.deleteKnowledgeCollection("inbox")));
+		check("知识库：删除笔记", state.deleteKnowledgeNote(after.notes[0].id).deleted === true && state.listKnowledge().notes.length === 0);
+		check("知识库：缺字段/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.createKnowledgeCollection("  ")));
+	}
+
 	state.close();
 	check("close：重复调用安全", (() => {
 		state.close();

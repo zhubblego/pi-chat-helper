@@ -91,6 +91,30 @@ CREATE TABLE IF NOT EXISTS chat_context (
 	updated_at TEXT NOT NULL,
 	PRIMARY KEY (source, session_id, kind)
 );
+
+CREATE TABLE IF NOT EXISTS knowledge_collection (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	builtin INTEGER NOT NULL DEFAULT 0,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_note (
+	id TEXT PRIMARY KEY,
+	collection_id TEXT NOT NULL,
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	event_id TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT '',
+	excerpt TEXT NOT NULL DEFAULT '',
+	project_path TEXT,
+	created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_note_collection ON knowledge_note(collection_id);
 `;
 
 function isPlainObject(value) {
@@ -823,6 +847,125 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		});
 	}
 
+
+	// ---------------------------------------------------------------- 知识库（笔记＝轨迹索引，不存正文副本）
+
+	const INBOX_ID = "inbox";
+
+	function ensureInbox(timestamp) {
+		const row = db.prepare("SELECT id FROM knowledge_collection WHERE builtin = 1 LIMIT 1").get();
+		if (row) return row.id;
+		db.prepare(
+			"INSERT OR IGNORE INTO knowledge_collection (id, name, builtin, sort_order, created_at, updated_at) VALUES (?, ?, 1, 0, ?, ?)",
+		).run(INBOX_ID, "暂存箱", timestamp, timestamp);
+		return INBOX_ID;
+	}
+
+	function knowledgeName(value) {
+		const name = String(value ?? "").trim();
+		if (!name) throw new TypeError("知识库名称不能为空");
+		if (name.length > 80) throw new TypeError("知识库名称过长（最多 80 字）");
+		return name;
+	}
+
+	function listKnowledge() {
+		assertOpen();
+		const timestamp = currentIso(now);
+		ensureInbox(timestamp);
+		const collections = db
+			.prepare(
+				`SELECT c.id, c.name, c.builtin, c.sort_order AS sortOrder, COUNT(n.id) AS count
+				 FROM knowledge_collection c LEFT JOIN knowledge_note n ON n.collection_id = c.id
+				 GROUP BY c.id ORDER BY c.builtin DESC, c.sort_order ASC, c.created_at ASC`,
+			)
+			.all()
+			.map((row) => ({ id: row.id, name: row.name, builtin: row.builtin === 1, count: Number(row.count) || 0 }));
+		const notes = db
+			.prepare(
+				`SELECT id, collection_id AS collectionId, source, session_id AS sessionId, event_id AS eventId, kind,
+				        title, excerpt, project_path AS projectPath, created_at AS createdAt
+				 FROM knowledge_note ORDER BY created_at DESC`,
+			)
+			.all();
+		return { collections, notes };
+	}
+
+	function createKnowledgeCollection(name) {
+		assertOpen();
+		const timestamp = currentIso(now);
+		ensureInbox(timestamp);
+		const id = `kb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+		const order = Number(db.prepare("SELECT COALESCE(MAX(sort_order), 0) AS max FROM knowledge_collection").get()?.max) + 1;
+		db.prepare("INSERT INTO knowledge_collection (id, name, builtin, sort_order, created_at, updated_at) VALUES (?, ?, 0, ?, ?, ?)").run(
+			id,
+			knowledgeName(name),
+			order,
+			timestamp,
+			timestamp,
+		);
+		return { id, name: knowledgeName(name), builtin: false, count: 0 };
+	}
+
+	function renameKnowledgeCollection(id, name) {
+		assertOpen();
+		const row = db.prepare("SELECT id FROM knowledge_collection WHERE id = ?").get(String(id ?? ""));
+		if (!row) throw new Error("知识库不存在");
+		const next = knowledgeName(name);
+		db.prepare("UPDATE knowledge_collection SET name = ?, updated_at = ? WHERE id = ?").run(next, currentIso(now), row.id);
+		return { id: row.id, name: next };
+	}
+
+	/** 删除知识库：里面的笔记移到暂存箱（不丢数据）；暂存箱自身不可删。 */
+	function deleteKnowledgeCollection(id) {
+		assertOpen();
+		const timestamp = currentIso(now);
+		const inbox = ensureInbox(timestamp);
+		const row = db.prepare("SELECT id, builtin FROM knowledge_collection WHERE id = ?").get(String(id ?? ""));
+		if (!row) throw new Error("知识库不存在");
+		if (row.builtin === 1) throw new Error("暂存箱不能删除");
+		const moved = transaction(() => {
+			const result = db.prepare("UPDATE knowledge_note SET collection_id = ? WHERE collection_id = ?").run(inbox, row.id);
+			db.prepare("DELETE FROM knowledge_collection WHERE id = ?").run(row.id);
+			return Number(result.changes) || 0;
+		});
+		return { id: row.id, moved };
+	}
+
+	function addKnowledgeNote(input) {
+		assertOpen();
+		if (!isPlainObject(input)) throw new TypeError("笔记需为对象");
+		const timestamp = currentIso(now);
+		const inbox = ensureInbox(timestamp);
+		const collectionId = String(input.collectionId ?? inbox);
+		if (!db.prepare("SELECT id FROM knowledge_collection WHERE id = ?").get(collectionId)) throw new Error("知识库不存在");
+		for (const key of ["source", "sessionId", "eventId", "kind"]) {
+			if (!isNonEmptyString(input[key])) throw new TypeError(`笔记缺少 ${key}`);
+		}
+		const id = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+		db.prepare(
+			`INSERT INTO knowledge_note (id, collection_id, source, session_id, event_id, kind, title, excerpt, project_path, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		).run(
+			id,
+			collectionId,
+			String(input.source),
+			String(input.sessionId),
+			String(input.eventId),
+			String(input.kind),
+			String(input.title ?? "").slice(0, 200),
+			String(input.excerpt ?? "").slice(0, 500),
+			typeof input.projectPath === "string" ? input.projectPath : null,
+			timestamp,
+		);
+		return { id, collectionId };
+	}
+
+	function deleteKnowledgeNote(id) {
+		assertOpen();
+		const result = db.prepare("DELETE FROM knowledge_note WHERE id = ?").run(String(id ?? ""));
+		return { id: String(id ?? ""), deleted: Number(result.changes) > 0 };
+	}
+
 	function close() {
 		if (closed) return;
 		closed = true;
@@ -850,6 +993,12 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		writeContext,
 		writeContextNext,
 		promoteContext,
+		listKnowledge,
+		createKnowledgeCollection,
+		renameKnowledgeCollection,
+		deleteKnowledgeCollection,
+		addKnowledgeNote,
+		deleteKnowledgeNote,
 		migrateLegacy,
 		close,
 	};
