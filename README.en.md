@@ -44,7 +44,7 @@ Also:
 
 ### Chat page · chat
 
-Ask pi directly in the browser about any trajectory session — answers come from an independent child process, so your TUI session is never touched.
+Ask pi directly in the browser about any trajectory session — answers come from an independent child process, so your TUI session is never touched. Thinking and tool calls fold into one activity row (dsh's activity block, with a rolling Ticker); open it in place to see each step's arguments and full result.
 
 ![Chat page](screenshots/chat.png)
 

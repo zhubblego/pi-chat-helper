@@ -306,8 +306,7 @@ export function buildTrajectoryDelta(delta) {
 	return `<trajectory_index_delta>${JSON.stringify({ added, removed })}</trajectory_index_delta>`;
 }
 
-function clip(text, max = 400) {
-	const value = String(text ?? "");
+function clip(text, max = 400) {	const value = String(text ?? "");
 	return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
@@ -403,6 +402,15 @@ export function parseThreadProjection(projection, turns = []) {
 				continue;
 			}
 
+			if (ev.kind === "thinking") {
+				const text = String(ev.text ?? "");
+				// 加密思维（只有签名无明文）不单列一行
+				if (!text.trim()) continue;
+				messages.push({ id: ev.id, role: "thinking", ts: ev.iso, text: clip(text, 100_000) });
+				lastAssistant = null;
+				continue;
+			}
+
 			if (ev.kind === "tool" || ev.kind === "bash") {
 				const isBash = ev.kind === "bash";
 				messages.push({
@@ -412,7 +420,9 @@ export function parseThreadProjection(projection, turns = []) {
 					toolCallId: ev.tool?.callId ?? null,
 					toolName: isBash ? "bash" : (ev.tool?.name ?? "tool"),
 					argsPreview: clip(isBash ? ev.bash?.command : ev.tool?.argsText),
+					argsText: clip(isBash ? ev.bash?.command : ev.tool?.argsText, 100_000),
 					resultPreview: clip(isBash ? ev.bash?.output : ev.tool?.result),
+					resultText: clip(isBash ? ev.bash?.output : ev.tool?.result, 100_000),
 					isError: isBash
 						? typeof ev.bash?.exitCode === "number" && ev.bash.exitCode !== 0
 						: ev.tool?.isError === true,

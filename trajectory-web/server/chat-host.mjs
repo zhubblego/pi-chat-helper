@@ -58,6 +58,8 @@ const PROMPT_MAX_CHARS = 32_000;
 const DEFAULT_THINKING_LEVELS = Object.freeze(["off", "low", "medium", "high", "max"]);
 const SSE_PING_MS = 15_000;
 const PREVIEW_CHARS = 400;
+/** 展开后可看的全文上限（太大不传，避免 SSE/线程响应膨胀）。 */
+const FULL_TEXT_CHARS = 100_000;
 const SKILLS_TTL_MS = 60_000;
 const SKILL_WARN_CHARS = 32_000;
 const SKILL_MAX_CHARS = 200_000;
@@ -321,6 +323,36 @@ function resultPreviewOf(result) {
 	}
 	try {
 		return clip(JSON.stringify(result));
+	} catch {
+		return "";
+	}
+}
+
+/** 工具参数全文（卡片展开用）：JSON 美化，上限 FULL_TEXT_CHARS。 */
+function argsFullOf(args) {
+	if (args === undefined || args === null) return "";
+	if (typeof args === "string") return clip(args, FULL_TEXT_CHARS);
+	try {
+		return clip(JSON.stringify(args, null, 2), FULL_TEXT_CHARS);
+	} catch {
+		return clip(String(args), FULL_TEXT_CHARS);
+	}
+}
+
+/** 工具结果全文（卡片展开用）：与预览同源，只把上限换成 FULL_TEXT_CHARS。 */
+function resultFullOf(result) {
+	if (result === undefined || result === null) return "";
+	if (typeof result === "string") return clip(result, FULL_TEXT_CHARS);
+	if (typeof result.output === "string") return clip(result.output, FULL_TEXT_CHARS);
+	if (Array.isArray(result.content)) {
+		const text = result.content
+			.filter((item) => item?.type === "text")
+			.map((item) => String(item.text ?? ""))
+			.join("\n");
+		if (text) return clip(text, FULL_TEXT_CHARS);
+	}
+	try {
+		return clip(JSON.stringify(result, null, 2), FULL_TEXT_CHARS);
 	} catch {
 		return "";
 	}
@@ -1658,9 +1690,14 @@ export function createChatHost(deps = {}) {
 						const update = event.assistantMessageEvent;
 						if (update?.type === "text_delta") {
 							writeSse(res, "delta", { text: String(update.delta ?? "") });
-						} else if (update?.type === "thinking_delta" && !thinkingSent) {
-							thinkingSent = true;
-							writeSse(res, "status", { phase: "thinking" });
+						} else if (update?.type === "thinking_delta") {
+							// 思考正文也转发（客户端默认折叠，展开才看）；首次额外发一次 status 供状态条用
+							if (!thinkingSent) {
+								thinkingSent = true;
+								writeSse(res, "status", { phase: "thinking" });
+							}
+							const text = String(update.delta ?? "");
+							if (text) writeSse(res, "thinking", { text });
 						}
 						break;
 					}
@@ -1670,6 +1707,7 @@ export function createChatHost(deps = {}) {
 							toolCallId: event.toolCallId ?? null,
 							toolName: event.toolName ?? "tool",
 							argsPreview: argsPreviewOf(event.args),
+							argsText: argsFullOf(event.args),
 						});
 						break;
 					case "tool_execution_end":
@@ -1679,6 +1717,7 @@ export function createChatHost(deps = {}) {
 							toolName: event.toolName ?? "tool",
 							isError: event.isError === true,
 							resultPreview: resultPreviewOf(event.result),
+							resultText: resultFullOf(event.result),
 						});
 						break;
 					case "agent_end": {

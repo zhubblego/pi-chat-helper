@@ -745,6 +745,9 @@ const check = (label, cond, extra = "") => {
 
 	// ---- 回归守卫：裁剪模式（工具栏开关 + 列表内剪刀 + 删除线） ----
 	const styleSource = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "style.css"), "utf8");
+	const activitySource = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "chat-activity.js"), "utf8");
+	const chatSourceAll = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "chat.js"), "utf8");
+	const styleSourceCompat = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "chat-activity.css"), "utf8");
 	check("工具栏有裁剪按钮（过滤右侧）", indexSource.includes('id="crop-btn"') && indexSource.indexOf('id="filter-root"') < indexSource.indexOf('id="crop-btn"') && indexSource.indexOf('id="crop-btn"') < indexSource.indexOf('id="search"'));
 	check("裁剪模式开关接线：按钮变色（aria-pressed）+ Esc 退出 + 裁剪结果不随模式变化", appSource.includes("function setCropMode") && appSource.includes('el("crop-btn").addEventListener("click"') && appSource.includes('btn.setAttribute("aria-pressed", String(state.cropMode))') && appSource.includes("if (state.cropMode) {") && appSource.includes("setCropMode(false)"));
 	check("裁剪模式有可见提示：按钮文字变「裁剪中」+ 开态警示配色", indexSource.includes('id="crop-label"') && appSource.includes('el("crop-label").textContent = state.cropMode ? "裁剪中" : "裁剪"') && !indexSource.includes("crop-hint") && !appSource.includes("crop-hint") && styleSource.includes('#crop-btn[aria-pressed="true"]'));
@@ -768,6 +771,22 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("prev.state !== \"working\" && item.state === \"working\"") &&
 			styleSource.includes(".project-head .project-console") &&
 			styleSource.includes(".project-head .project-console.is-working::before"),
+	);
+	check(
+		"对话活动块：dsh 移植（preact＋htm 的 Ticker/ThoughtSlot/StepList，无侧面板/轨迹跳转）",
+		indexSource.includes('"preact": "/vendor/preact/preact.mjs"') &&
+			indexSource.includes('href="/chat-activity.css"') &&
+			fs.existsSync(path.join(__dirname, "..", "trajectory-web", "web", "vendor", "preact", "preact.mjs")) &&
+			fs.existsSync(path.join(__dirname, "..", "trajectory-web", "web", "vendor", "htm", "htm.mjs")) &&
+			chatSourceAll.includes('from "./chat-activity.js"') &&
+			activitySource.includes("createDrum") &&
+			activitySource.includes("el-ticker") &&
+			activitySource.includes("activity-slot") &&
+			activitySource.includes("step-list") &&
+			activitySource.includes("activityHost") &&
+			!activitySource.includes("showInSidePanel") &&
+			!activitySource.includes("openEvent") &&
+			styleSourceCompat.includes(".activity-slot"),
 	);
 	check("checkbox 仅在蒸馏模式渲染（行级 + 轮头）", appSource.split("if (selectMode()) {").length - 1 === 2 && appSource.includes("function selectMode()") && appSource.includes("return state.distillMode") && !appSource.includes("state.chatOpen || state.distillMode"));
 	check("蒸馏按钮：裁剪右侧 + 文字变「蒸馏中」+ 开态配色", indexSource.indexOf('id="crop-btn"') < indexSource.indexOf('id="distill-btn"') && indexSource.includes('id="distill-label"') && appSource.includes("function setDistillMode") && appSource.includes('el("distill-label").textContent = state.distillMode ? "蒸馏中" : "蒸馏"') && appSource.includes('el("distill-btn").addEventListener("click"') && styleSource.includes('#distill-btn[aria-pressed="true"]'));

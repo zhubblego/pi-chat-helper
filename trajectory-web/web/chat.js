@@ -21,6 +21,7 @@ import {
 } from "./chat-lib.js";
 import { fmtTokens } from "./lib.js";
 import { getSessionPrefs, loadSessionPrefs, updateSessionPrefs } from "./session-prefs.js";
+import { activityHost, pruneActivityHosts } from "./chat-activity.js";
 
 const PROMPT_MAX = 32000;
 const RENDER_MIN_MS = 80;
@@ -124,6 +125,9 @@ export function initChatPanel(deps) {
 		thinkingError: null,
 		profile: "read-only",
 		messages: [],
+		// 活动块/步骤的展开态（重渲染不丢）
+		openActivity: new Set(),
+		openSteps: new Set(),
 		loading: false,
 		loadSeq: 0,
 		streaming: false,
@@ -738,7 +742,86 @@ export function initChatPanel(deps) {
 		if (state.enabled === false) return [h("div", { class: "chat-empty", text: `对话不可用：${state.reason || "未启用"}` })];
 		if (!currentSession()) return [h("div", { class: "chat-empty", text: "先在左侧选择一个会话" })];
 		if (state.messages.length === 0) return [h("div", { class: "chat-empty", text: "输入问题，开始和 pi 对话。" })];
-		return state.messages.map(messageNode).filter(Boolean);
+		const keep = new Set();
+		const nodes = [];
+		for (const group of groupActivityMessages(state.messages)) {
+			if (group.kind === "activity") {
+				const { key, props } = activityProps(group.entries);
+				keep.add(key);
+				nodes.push(activityHost(key, props));
+			} else {
+				const node = messageNode(group.message);
+				if (node) nodes.push(node);
+			}
+		}
+		pruneActivityHosts(keep);
+		return nodes;
+	}
+
+	/** 连续思考/工具消息合成一个活动块；其他消息原样保留（顺序不变）。 */
+	function groupActivityMessages(messages) {
+		const out = [];
+		let run = [];
+		const flush = () => {
+			if (run.length) out.push({ kind: "activity", entries: run });
+			run = [];
+		};
+		for (const message of messages ?? []) {
+			if (message.role === "thinking" || message.role === "tool") run.push(message);
+			else {
+				flush();
+				out.push({ kind: "message", message });
+			}
+		}
+		flush();
+		return out;
+	}
+
+	/** 把投影/流式消息换成 dsh 的 Step/Words 形状（chat-activity.js 消费）。 */
+	function activityEntry(message) {
+		if (message.role === "thinking") {
+			return { kind: "thought", id: message.id, text: String(message.text ?? ""), live: message.live === true };
+		}
+		return {
+			kind: "call",
+			id: message.id,
+			name: message.toolName ?? "tool",
+			status: message.isError ? "error" : message.phase === "end" ? "done" : "running",
+			isError: message.isError === true,
+			argsText: message.argsText,
+			argsPreview: message.argsPreview,
+			resultText: message.resultText,
+			resultPreview: message.resultPreview,
+		};
+	}
+
+	function activityProps(entries) {
+		const key = `act-${entries[0]?.id ?? "block"}`;
+		const working = entries.some((message) => (message.role === "tool" ? message.phase !== "end" : message.live === true));
+		const startedAt = Date.parse(entries[0]?.ts ?? "") || undefined;
+		const last = entries[entries.length - 1];
+		const endedAt = working ? undefined : Date.parse(last?.ts ?? "") || undefined;
+		return {
+			key,
+			props: {
+				entries: entries.map(activityEntry),
+				working,
+				startedAt,
+				endedAt,
+				expanded: state.openActivity.has(key),
+				expandedSteps: state.openSteps,
+				onToggleBlock: () => {
+					if (state.openActivity.has(key)) state.openActivity.delete(key);
+					else state.openActivity.add(key);
+					scheduleRender();
+				},
+				onToggleStep: (id) => {
+					if (state.openSteps.has(id)) state.openSteps.delete(id);
+					else state.openSteps.add(id);
+					scheduleRender();
+				},
+			},
+		};
 	}
 
 	function skeletonNodes() {
@@ -2538,7 +2621,43 @@ export function initChatPanel(deps) {
 				message.open = false;
 				message.streaming = false;
 			}
+			if (message.role === "thinking" && message.open) {
+				message.open = false;
+				message.live = false;
+			}
 		}
+	}
+
+	function closeOpenThinking(turn) {
+		for (const message of state.messages) {
+			if (!turn.ids.has(message.id)) continue;
+			if (message.role === "thinking" && message.open) {
+				message.open = false;
+				message.live = false;
+			}
+		}
+	}
+
+	/** 思考增量：累积到当前「开着的」思考消息（文本/工具来了就另开一条，保持顺序）。 */
+	function appendThinking(turn, data) {
+		const text = typeof data.text === "string" ? data.text : "";
+		if (!text) return;
+		let message = null;
+		for (let i = state.messages.length - 1; i >= 0; i--) {
+			const item = state.messages[i];
+			if (!turn.ids.has(item.id)) continue;
+			if (item.role === "thinking" && item.open) message = item;
+			break;
+		}
+		if (!message) {
+			message = { id: localId("t"), role: "thinking", text: "", ts: new Date().toISOString(), open: true, live: true };
+			turn.ids.add(message.id);
+			state.messages.push(message);
+		}
+		message.text += text;
+		message.live = true;
+		state.status = "thinking";
+		scheduleRender();
 	}
 
 	function upsertTool(turn, data) {
@@ -2553,7 +2672,9 @@ export function initChatPanel(deps) {
 				toolCallId: data.toolCallId ?? null,
 				toolName: data.toolName ?? "tool",
 				argsPreview: "",
+				argsText: "",
 				resultPreview: "",
+				resultText: "",
 				isError: false,
 				phase: "start",
 			};
@@ -2564,9 +2685,13 @@ export function initChatPanel(deps) {
 			message.phase = "end";
 			message.isError = data.isError === true;
 			if (data.resultPreview) message.resultPreview = String(data.resultPreview);
+			if (data.resultText) message.resultText = String(data.resultText);
+			// 失败步骤默认展开（dsh 的失败样态，方便直接看原因）
+			if (message.isError) state.openSteps.add(id);
 		} else {
 			message.phase = "start";
 			if (data.argsPreview) message.argsPreview = String(data.argsPreview);
+			if (data.argsText) message.argsText = String(data.argsText);
 		}
 		state.status = "tool";
 		scheduleRender();
@@ -2696,6 +2821,7 @@ export function initChatPanel(deps) {
 			case "delta": {
 				const text = typeof data.text === "string" ? data.text : "";
 				if (!text) break;
+				closeOpenThinking(turn);
 				const assistant = ensureAssistant(turn);
 				assistant.text += text;
 				assistant.streaming = true;
@@ -2704,6 +2830,10 @@ export function initChatPanel(deps) {
 			}
 			case "tool": {
 				upsertTool(turn, data);
+				break;
+			}
+			case "thinking": {
+				appendThinking(turn, data);
 				break;
 			}
 			case "notice": {
