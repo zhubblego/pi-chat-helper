@@ -416,6 +416,8 @@ export function parseThreadProjection(projection, turns = []) {
 					isError: isBash
 						? typeof ev.bash?.exitCode === "number" && ev.bash.exitCode !== 0
 						: ev.tool?.isError === true,
+					// 回放的事件已结束：不写会让历史工具卡全部停在「调用中…」
+					phase: "end",
 					durationMs: ev.tool?.durationMs ?? null,
 				});
 				lastAssistant = null;
