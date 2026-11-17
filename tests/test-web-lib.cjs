@@ -814,6 +814,9 @@ const check = (label, cond, extra = "") => {
 			knowledgeSource.includes("openNote(note.id)") &&
 			knowledgeSource.includes("移动") &&
 			knowledgeSource.includes("moveNote(") &&
+			knowledgeSource.includes("ConfirmDialog") &&
+			knowledgeSource.includes("onMouseLeave=") &&
+			knowledgeCss.includes(".kb-confirm-panel") &&
 			!knowledgeSource.includes("kb-detail-actions") &&
 			!knowledgeSource.includes("wise-") &&
 			!knowledgeCss.includes(".kb-side {") &&

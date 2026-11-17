@@ -315,3 +315,56 @@
 	margin-left: 4px;
 	z-index: 520;
 }
+
+/* ------------------------------------------------ 删除确认弹框 */
+
+.kb-confirm {
+	position: fixed;
+	inset: 0;
+	z-index: 600;
+	display: grid;
+	place-items: center;
+	background: rgba(0, 0, 0, 0.2);
+}
+
+.kb-confirm-panel {
+	width: min(420px, 90vw);
+	padding: 18px 20px 16px;
+	border: 1px solid var(--dsw-alias-border-l1);
+	border-radius: var(--dsw-radius-md);
+	background: var(--dsw-alias-bg-layer-2);
+	box-shadow: var(--dsw-elevation-prominent);
+}
+
+.kb-confirm-panel h3 {
+	margin: 0 0 10px;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.kb-confirm-text {
+	margin: 0 0 8px;
+	color: var(--dsw-alias-label-secondary);
+	font-size: 13px;
+	line-height: 1.5;
+	word-break: break-word;
+}
+
+.kb-confirm-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.kb-btn.is-danger-solid {
+	border-color: transparent;
+	background: var(--dsw-alias-state-error-primary);
+	color: #fff;
+}
+
+.kb-hint {
+	color: var(--dsw-alias-label-tertiary);
+	font-size: 11px;
+	line-height: 1.6;
+}

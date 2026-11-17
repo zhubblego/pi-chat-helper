@@ -41,6 +41,7 @@ const store = {
 	draft: "",
 	menu: null,
 	openNote: null,
+	confirm: null,
 	error: "",
 	loaded: false,
 };
@@ -144,6 +145,34 @@ async function deleteNote(id) {
 	}
 }
 
+/** 删除笔记确认弹框（Esc / 点遮罩取消）。 */
+function ConfirmDialog({ title, onCancel, onConfirm }) {
+	useEffect(() => {
+		const key = (event) => {
+			if (event.key === "Escape") onCancel();
+		};
+		document.addEventListener("keydown", key);
+		return () => document.removeEventListener("keydown", key);
+	}, [onCancel]);
+	return html`<div
+		class="kb-confirm"
+		role="presentation"
+		onPointerDown=${(event) => {
+			if (event.target === event.currentTarget) onCancel();
+		}}
+	>
+		<article class="kb-confirm-panel" role="alertdialog" aria-modal="true" aria-label="删除笔记确认">
+			<h3>删除笔记？</h3>
+			<p class="kb-confirm-text">${title}</p>
+			<p class="kb-hint">只删除知识库里的这份副本，不影响原会话与轨迹。</p>
+			<div class="kb-confirm-actions">
+				<button class="kb-btn" type="button" onClick=${onCancel}>取消</button>
+				<button class="kb-btn is-danger-solid" type="button" onClick=${onConfirm}>删除</button>
+			</div>
+		</article>
+	</div>`;
+}
+
 // ---------------------------------------------------------------- 左列：知识库目录（应用侧栏）
 
 function Sidebar() {
@@ -202,6 +231,18 @@ function Sidebar() {
 			: html`<button class="kb-add" type="button" onClick=${() => update({ creating: true })}>＋ 新建目录</button>`}
 		${s.error ? html`<div class="kb-error">${s.error}</div>` : null}
 
+		${s.confirm?.type === "note"
+			? html`<${ConfirmDialog}
+					title=${s.confirm.title}
+					onCancel=${() => update({ confirm: null })}
+					onConfirm=${() => {
+						const id = s.confirm.id;
+						update({ confirm: null });
+						void deleteNote(id);
+					}}
+				/>`
+			: null}
+
 		${s.menu
 			? html`<div class="menu kb-menu" style=${{ left: `${s.menu.x}px`, top: `${s.menu.y}px`, position: "fixed" }} role="menu">
 					${s.menu.confirm
@@ -209,7 +250,7 @@ function Sidebar() {
 								<span class="menu-item-label">确认删除知识库及其笔记副本</span>
 							</button>`
 						: s.menu.noteId
-							? html`<div class="kb-submenu-wrap">
+							? html`<div class="kb-submenu-wrap" onMouseLeave=${() => update({ menu: s.menu ? { ...s.menu, sub: false } : null })}>
 									<button
 										class="menu-item kb-submenu-parent"
 										type="button"
@@ -239,8 +280,16 @@ function Sidebar() {
 											</div>`
 										: null}
 								</div>
-								<button class="menu-item" type="button" role="menuitem" onClick=${() => void deleteNote(s.menu.noteId)}>
-									<span class="menu-item-label">删除笔记</span>
+								<button
+									class="menu-item"
+									type="button"
+									role="menuitem"
+									onClick=${() => {
+										const note = s.notes.find((item) => item.id === s.menu.noteId);
+										update({ menu: null, confirm: { type: "note", id: s.menu.noteId, title: note?.title || note?.eventId || "这条笔记" } });
+									}}
+								>
+									<span class="menu-item-label">删除笔记…</span>
 								</button>`
 							: html`<button class="menu-item" type="button" role="menuitem" onClick=${() => {
 									const collection = s.collections.find((c) => c.id === s.menu.id);
