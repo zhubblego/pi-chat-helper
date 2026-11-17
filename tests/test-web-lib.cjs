@@ -721,7 +721,13 @@ const check = (label, cond, extra = "") => {
 			!appSource.includes("row.after(panel)") &&
 			!appSource.includes("rowAnchor"),
 	);
-	check("详情弹窗仅关闭按钮可关：无遮罩点击/Esc/toggle 收起", appSource.includes('getElementById("dv-close")?.addEventListener("click", closePanel)') && !appSource.includes("if (e.target === panelOverlay) closePanel()") && !appSource.includes("if (state.openId === id) {\n\t\tclosePanel();") && !appSource.includes("if (state.openId) {\n\t\t\tclosePanel();"));
+	check(
+		"详情弹窗：✕ 或 Esc 关闭；点遮罩不关、再点同一行不关",
+		appSource.includes('getElementById("dv-close")?.addEventListener("click", closePanel)') &&
+			appSource.includes("if (state.openId) {\n\t\t\tclosePanel();") &&
+			!appSource.includes("if (e.target === panelOverlay) closePanel()") &&
+			!appSource.includes("if (state.openId === id) {\n\t\tclosePanel();"),
+	);
 
 	// ---- 回归守卫：会话表头的分组总开关 ----
 	check("主题首帧由服务端 __TW_BOOT__ 注入，不再读 tw.theme", indexSource.includes("__TW_BOOT__") && !indexSource.includes('localStorage.getItem("tw.theme")'));
@@ -930,7 +936,7 @@ const check = (label, cond, extra = "") => {
 	// ---- 回归守卫：侧边对话栏（顶栏按钮开关，主题按钮右侧） ----
 	check("顶栏对话按钮在主题按钮右侧", indexSource.includes('id="chat-btn"') && indexSource.indexOf('id="theme-btn"') < indexSource.indexOf('id="chat-btn"'));
 	check("对话栏独立成侧栏，顶部上下文行与关闭按钮已移除（顶部直接是消息流）", indexSource.includes('id="chat-drawer"') && !indexSource.includes("chat-ctx") && !indexSource.includes('id="chat-close"'));
-	check("对话栏开关接线：按钮切换 + 开态持久化 + Esc 兕底", appSource.includes("function setChatOpen") && appSource.includes('el("chat-btn").addEventListener("click"') && prefsSource.includes('chatOpen: "tw.chat"') && appSource.includes("queueGlobalPrefs({ chatOpen: open })") && appSource.includes("if (state.chatOpen) {"));
+	check("对话栏开关接线：按钮切换 + 开态持久化（Esc 不再关抽屉）", appSource.includes("function setChatOpen") && appSource.includes('el("chat-btn").addEventListener("click"') && prefsSource.includes('chatOpen: "tw.chat"') && appSource.includes("queueGlobalPrefs({ chatOpen: open })") && !appSource.includes("if (state.chatOpen) {\n\t\t\tsetChatOpen(false);"));
 	check("对话栏样式就位（分屏 flex 列，非 fixed 覆盖）", styleSource.includes(".chat-drawer") && styleSource.includes(".chat-context-menu") && !/\.chat-drawer\s*\{[^}]*position:\s*fixed/s.test(styleSource));
 	check("对话栏支持拖拽编辑框上边调高输入区（把手 + 拖拽接线 + 高度持久化）", indexSource.includes('id="composer-resize"') && indexSource.includes('aria-orientation="horizontal"') && appSource.includes("function bindComposerResize") && appSource.includes("previewComposerHeight(start.height - (ev.clientY - start.y))") && prefsSource.includes('composerHeight: "tw.composerHeight"') && appSource.includes("queueGlobalPrefs({ composerHeight") && appSource.includes("function resetComposerHeight") && styleSource.includes(".composer-resize") && styleSource.includes('[data-composer="manual"]'));
 	check("对话栏左缘拖拽调宽（把手 + 接线 + 宽度持久化）", indexSource.includes('id="chat-resize"') && indexSource.includes('aria-orientation="vertical"') && appSource.includes("function bindChatResize") && appSource.includes("previewChatWidth(start.width - (ev.clientX - start.x))") && prefsSource.includes('chatWidth: "tw.chatWidth"') && appSource.includes("queueGlobalPrefs({ chatWidth") && styleSource.includes(".chat-resize") && /\.chat-drawer \{[^}]*width: min\(var\(--tw-chat-w, 440px\), 90vw\)/s.test(styleSource));

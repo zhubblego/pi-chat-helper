@@ -3487,9 +3487,10 @@ document.addEventListener("keydown", (e) => {
 			setSettingsOpen(false);
 			return;
 		}
-		// 详情弹窗不响应 Esc：仅关闭按钮可关（面板内菜单的 Esc 已在上面处理）
-		if (state.chatOpen) {
-			setChatOpen(false);
+		// 详情弹窗：Esc 关闭（面板内菜单/复制菜单/设置菜单已在上面的分支处理）；
+		// 对话栏不响应 Esc——只切内部菜单/停止生成，不再关抽屉（chat.handleEscape 已先处理）
+		if (state.openId) {
+			closePanel();
 			return;
 		}
 		if (state.cropMode) {

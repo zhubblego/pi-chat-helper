@@ -18,7 +18,7 @@ Replay the full trajectory segmented by question: chain of thought, tool calls p
 
 ![Filter menu](screenshots/filter-menu.png)
 
-**Detail modal** — click any entry to expand it: Markdown, tables, mermaid diagrams, tool parameters and results, tokens and durations; no backdrop, so the page and chat input stay usable while you read; draggable, resizable from the bottom-right corner, and its position and size persist across entry switches and reopens. Compaction entries show ratio and cost chips in the header (e.g. 9 rounds / 830k chars → 19k-char summary ≈1/44, in/out/reasoning tokens·cost, auto-threshold or hook triggered). **Copy** — the ⧉ button opens a four-item menu: copy original, copy translation, copy original as Markdown, copy translation as Markdown (headings/lists/code blocks/tables preserved).
+**Detail modal** — click any entry to expand it: Markdown, tables, mermaid diagrams, tool parameters and results, tokens and durations; no backdrop, so the page and chat input stay usable while you read; draggable, resizable from the bottom-right corner, and its position and size persist across entry switches and reopens; close with ✕ or Esc. Compaction entries show ratio and cost chips in the header (e.g. 9 rounds / 830k chars → 19k-char summary ≈1/44, in/out/reasoning tokens·cost, auto-threshold or hook triggered). **Copy** — the ⧉ button opens a four-item menu: copy original, copy translation, copy original as Markdown, copy translation as Markdown (headings/lists/code blocks/tables preserved).
 
 ![Detail modal](screenshots/detail-modal.png)
 
