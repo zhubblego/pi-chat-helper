@@ -7,6 +7,7 @@
 	<link rel="stylesheet" href="/tokens.css">
 	<link rel="stylesheet" href="/style.css">
 	<link rel="stylesheet" href="/chat-activity.css">
+	<link rel="stylesheet" href="/knowledge.css">
 	<script type="importmap">
 		{
 			"imports": {
@@ -134,16 +135,7 @@
 			</div>
 			<div id="main-inner" class="main-inner"></div>
 			<section id="knowledge-view" class="workspace-view" hidden>
-				<div class="page-content">
-					<div class="page-heading">
-						<div class="page-heading-main">
-							<div class="breadcrumb">知识中心　/　主题笔记</div>
-							<h1 class="page-title">知识中心</h1>
-							<p class="page-subtitle">从轨迹会话沉淀可长期复用的知识：主题、结论与来源证据</p>
-						</div>
-					</div>
-					<div class="empty">知识库尚未接入——工作区结构已就位，数据与编辑功能在后续版本实现</div>
-				</div>
+				<div id="knowledge-root" class="knowledge-root"></div>
 			</section>
 			<section id="distill-view" class="workspace-view" hidden>
 				<div class="page-content">
@@ -254,6 +246,10 @@
 							<button class="menu-item" type="button" role="menuitem" data-copy="src-md"><span class="menu-item-label">带格式复制原文</span></button>
 							<button class="menu-item" type="button" role="menuitem" data-copy="trans-md"><span class="menu-item-label">带格式复制译文</span></button>
 						</div>
+					</div>
+					<div id="dv-save-root" class="menu-root">
+						<button id="dv-save" class="dv-tool-btn" type="button" title="保存为笔记（知识库）" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">☆</span></button>
+						<div id="dv-save-menu" class="menu" role="menu" hidden></div>
 					</div>
 					<div id="dv-settings-root" class="menu-root">
 						<button id="dv-settings" class="dv-tool-btn" type="button" title="翻译设置" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">⚙</span></button>

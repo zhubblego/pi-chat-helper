@@ -915,20 +915,21 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		return { id: row.id, name: next };
 	}
 
-	/** 删除知识库：里面的笔记移到暂存箱（不丢数据）；暂存箱自身不可删。 */
+	/**
+	 * 删除知识库：只删「指向轨迹的链接」（该目录下的笔记索引），不碰会话文件与轨迹内容；
+	 * 暂存箱自身不可删。
+	 */
 	function deleteKnowledgeCollection(id) {
 		assertOpen();
-		const timestamp = currentIso(now);
-		const inbox = ensureInbox(timestamp);
 		const row = db.prepare("SELECT id, builtin FROM knowledge_collection WHERE id = ?").get(String(id ?? ""));
 		if (!row) throw new Error("知识库不存在");
 		if (row.builtin === 1) throw new Error("暂存箱不能删除");
-		const moved = transaction(() => {
-			const result = db.prepare("UPDATE knowledge_note SET collection_id = ? WHERE collection_id = ?").run(inbox, row.id);
+		const removed = transaction(() => {
+			const result = db.prepare("DELETE FROM knowledge_note WHERE collection_id = ?").run(row.id);
 			db.prepare("DELETE FROM knowledge_collection WHERE id = ?").run(row.id);
 			return Number(result.changes) || 0;
 		});
-		return { id: row.id, moved };
+		return { id: row.id, removed };
 	}
 
 	function addKnowledgeNote(input) {

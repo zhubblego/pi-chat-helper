@@ -60,6 +60,14 @@ Ask pi directly in the browser about any trajectory session — answers come fro
 - Delivery menu: choose "queue" or "interrupt" when the console is busy
 - A single toggle flips "independent / forward", and the mode is remembered per session
 
+### Knowledge base · knowledge
+
+Index-style notes distilled from trajectories: jump back to the source event, never a copy.
+
+- Detail toolbar "☆ Save as note" → pick a collection (default Inbox)
+- Knowledge page: collections (＋ new, right-click rename/delete), search, note rows (checkbox/kind/excerpt/source)
+- Open a note → jumps to the trajectory detail; check notes → add to chat context (current session only for now)
+
 ### TUI question panel · question-panel
 
 `/questions` opens a floating panel (docked to the top-right): single-click an entry to jump the transcript back to that question; double-click / `d` to enter the turn analysis view (thinking → tools → output node tree); ↑↓ to select, Enter to jump, q / Esc to close, `/questions 60%` adjusts the width.

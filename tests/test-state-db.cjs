@@ -258,9 +258,10 @@ function writeLines(file, lines) {
 		check("知识库：列表带笔记与计数", withNote.notes.length === 1 && withNote.collections.find((c) => c.id === created.id).count === 1);
 		const removed = state.deleteKnowledgeCollection(created.id);
 		const after = state.listKnowledge();
-		check("知识库：删除目录时笔记移入暂存箱", removed.moved === 1 && after.notes[0].collectionId === "inbox" && after.collections.length === 1);
+		check("知识库：删除目录只删索引链接（不碰轨迹）", removed.removed === 1 && after.notes.length === 0 && after.collections.length === 1);
 		check("知识库：暂存箱不可删", throws(() => state.deleteKnowledgeCollection("inbox")));
-		check("知识库：删除笔记", state.deleteKnowledgeNote(after.notes[0].id).deleted === true && state.listKnowledge().notes.length === 0);
+		const extra = state.addKnowledgeNote({ source: "pi", sessionId: "s1", eventId: "e2:p0", kind: "answer" });
+		check("知识库：删除笔记只删索引", state.deleteKnowledgeNote(extra.id).deleted === true && state.listKnowledge().notes.length === 0);
 		check("知识库：缺字段/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.createKnowledgeCollection("  ")));
 	}
 

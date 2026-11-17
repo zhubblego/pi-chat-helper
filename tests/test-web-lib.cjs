@@ -748,6 +748,8 @@ const check = (label, cond, extra = "") => {
 	const activitySource = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "chat-activity.js"), "utf8");
 	const chatSourceAll = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "chat.js"), "utf8");
 	const styleSourceCompat = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "chat-activity.css"), "utf8");
+	const knowledgeSource = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "knowledge.js"), "utf8");
+	const knowledgeCss = fs.readFileSync(path.join(__dirname, "..", "trajectory-web", "web", "knowledge.css"), "utf8");
 	check("工具栏有裁剪按钮（过滤右侧）", indexSource.includes('id="crop-btn"') && indexSource.indexOf('id="filter-root"') < indexSource.indexOf('id="crop-btn"') && indexSource.indexOf('id="crop-btn"') < indexSource.indexOf('id="search"'));
 	check("裁剪模式开关接线：按钮变色（aria-pressed）+ Esc 退出 + 裁剪结果不随模式变化", appSource.includes("function setCropMode") && appSource.includes('el("crop-btn").addEventListener("click"') && appSource.includes('btn.setAttribute("aria-pressed", String(state.cropMode))') && appSource.includes("if (state.cropMode) {") && appSource.includes("setCropMode(false)"));
 	check("裁剪模式有可见提示：按钮文字变「裁剪中」+ 开态警示配色", indexSource.includes('id="crop-label"') && appSource.includes('el("crop-label").textContent = state.cropMode ? "裁剪中" : "裁剪"') && !indexSource.includes("crop-hint") && !appSource.includes("crop-hint") && styleSource.includes('#crop-btn[aria-pressed="true"]'));
@@ -787,6 +789,31 @@ const check = (label, cond, extra = "") => {
 			!activitySource.includes("showInSidePanel") &&
 			!activitySource.includes("openEvent") &&
 			styleSourceCompat.includes(".activity-slot"),
+	);
+	check(
+		"知识页：Wisebase 骨架 + dsh 风格控件（目录/右键菜单/搜索/行/详情栏）",
+		indexSource.includes('id="knowledge-root"') &&
+			indexSource.includes('href="/knowledge.css"') &&
+			appSource.includes('mountKnowledge(el("knowledge-root"), knowledgeBridge())') &&
+			appSource.includes("function openNoteInTrace") &&
+			appSource.includes("function addNotesToChat") &&
+			knowledgeSource.includes("重命名知识库") &&
+			knowledgeSource.includes("删除知识库") &&
+			knowledgeSource.includes("打开轨迹详情") &&
+			knowledgeSource.includes("kb-side") &&
+			knowledgeSource.includes("kb-detail") &&
+			knowledgeCss.includes("width: 216px") &&
+			knowledgeCss.includes("width: 340px") &&
+			!knowledgeSource.includes("wise-"),
+	);
+	check(
+		"详情工具栏「保存为笔记」：菜单列知识库并写入索引（暂存箱默认）",
+		indexSource.includes('id="dv-save"') &&
+			indexSource.includes('id="dv-save-menu"') &&
+			appSource.includes("async function renderSaveMenu") &&
+			appSource.includes("async function saveNoteToKnowledge") &&
+			appSource.includes('fetch("/api/knowledge/note"') &&
+			appSource.includes("collectionId: collectionId || undefined"),
 	);
 	check("checkbox 仅在蒸馏模式渲染（行级 + 轮头）", appSource.split("if (selectMode()) {").length - 1 === 2 && appSource.includes("function selectMode()") && appSource.includes("return state.distillMode") && !appSource.includes("state.chatOpen || state.distillMode"));
 	check("蒸馏按钮：裁剪右侧 + 文字变「蒸馏中」+ 开态配色", indexSource.indexOf('id="crop-btn"') < indexSource.indexOf('id="distill-btn"') && indexSource.includes('id="distill-label"') && appSource.includes("function setDistillMode") && appSource.includes('el("distill-label").textContent = state.distillMode ? "蒸馏中" : "蒸馏"') && appSource.includes('el("distill-btn").addEventListener("click"') && styleSource.includes('#distill-btn[aria-pressed="true"]'));

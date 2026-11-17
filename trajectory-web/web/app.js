@@ -47,6 +47,7 @@ import {
 	toggleAllTools,
 } from "./lib.js";
 import { chatSessionRef, consoleStatusLabel, pruneContextIds } from "./chat-lib.js";
+import { mountKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
 import { clearLegacyGlobalPrefs, normalizeGlobalPrefs, normalizeToolsPrefs, readLegacyGlobalPrefs } from "./prefs.js";
 import { loadSessionPrefs, updateSessionPrefs } from "./session-prefs.js";
@@ -2538,6 +2539,100 @@ async function copyPanel(mode) {
 }
 
 // ---------------------------------------------------------------------------
+// 知识库（笔记＝轨迹索引）：详情面板「保存为笔记」、知识页桥接
+// ---------------------------------------------------------------------------
+
+let saveMenuOpen = false;
+
+function setSaveMenuOpen(open) {
+	saveMenuOpen = open;
+	el("dv-save-menu").hidden = !open;
+	el("dv-save").setAttribute("aria-expanded", String(open));
+	if (open) void renderSaveMenu();
+}
+
+/** 保存菜单：列出知识库（暂存箱置首并标默认）。 */
+async function renderSaveMenu() {
+	const menu = el("dv-save-menu");
+	menu.replaceChildren(h("div", { class: "menu-label", role: "presentation", text: "保存到知识库" }));
+	try {
+		const res = await fetch("/api/knowledge", { headers: { accept: "application/json" } });
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		const collections = Array.isArray(data?.collections) ? data.collections : [];
+		for (const collection of collections) {
+			menu.append(
+				h(
+					"button",
+					{ class: "menu-item", type: "button", role: "menuitem", dataset: { kb: collection.id }, title: collection.builtin ? "默认暂存箱" : collection.name },
+					h("span", { class: "menu-item-label", text: collection.name }),
+					collection.builtin ? h("span", { class: "chat-context-more", text: "默认" }) : null,
+				),
+			);
+		}
+	} catch (err) {
+		menu.append(h("div", { class: "menu-label", role: "presentation", text: `知识库不可用：${err.message}` }));
+	}
+}
+
+/** 把当前详情事件存成笔记索引（collectionId 缺省为暂存箱）。 */
+async function saveNoteToKnowledge(collectionId) {
+	const id = state.openId;
+	const view = id ? findEvent(id) : null;
+	if (!id || !view) return;
+	const title = `${eventTagLabel(view)} ${view.preview ?? ""}`.trim().slice(0, 160) || id;
+	try {
+		const res = await fetch("/api/knowledge/note", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				collectionId: collectionId || undefined,
+				source: state.source,
+				sessionId: state.selectedId,
+				eventId: id,
+				kind: view.kind,
+				title,
+				excerpt: String(view.preview ?? "").slice(0, 300),
+			}),
+		});
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		setSaveMenuOpen(false);
+		setSync("已保存为笔记（索引）", "ok");
+	} catch (err) {
+		setSync(`保存笔记失败：${err.message}`, "warn");
+	}
+}
+
+/** 知识页：点笔记 → 切到对应会话并打开该事件详情（不复制正文）。 */
+function openNoteInTrace(note) {
+	if (!note) return;
+	if (note.source && note.source !== state.source) switchSource(note.source);
+	if (note.sessionId && note.sessionId !== state.selectedId) selectSession(note.sessionId);
+	pendingOpen = note.eventId ?? null;
+	switchWorkspace("trace");
+}
+
+/** 知识页：勾选的笔记加入对话上下文（当前只支持当前会话的事件 id）。 */
+function addNotesToChat(notes) {
+	const list = Array.isArray(notes) ? notes : [];
+	const same = list.filter((note) => note.source === state.source && note.sessionId === state.selectedId);
+	const skipped = list.length - same.length;
+	if (same.length === 0) {
+		setSync("只能加入当前会话的笔记（跨会话支持待做）", "warn");
+		return;
+	}
+	for (const note of same) state.selectedEvs.add(note.eventId);
+	saveChatContext();
+	chat.onSelectionChanged();
+	setSync(`已加入 ${same.length} 条笔记到对话上下文${skipped ? `（跳过 ${skipped} 条其它会话的）` : ""}`, "ok");
+}
+
+function knowledgeBridge() {
+	return { openEvent: openNoteInTrace, addToChat: addNotesToChat };
+}
+
+// ---------------------------------------------------------------------------
 // 轮询
 // ---------------------------------------------------------------------------
 
@@ -3326,6 +3421,7 @@ function switchWorkspace(id) {
 	closeSessionMenu();
 	setSourceMenuOpen(false);
 	if (id === "trace") main.scrollTop = 0;
+	if (id === "knowledge") mountKnowledge(el("knowledge-root"), knowledgeBridge());
 }
 
 document.querySelectorAll(".workspace-tab").forEach((tab) => {
@@ -3355,6 +3451,16 @@ el("dv-copy").addEventListener("click", (e) => {
 	e.stopPropagation();
 	// 复制菜单：原文/译文 × 纯文本/带格式（译文两项未翻译时置灰）
 	setCopyMenuOpen(!state.copyOpen);
+});
+el("dv-save").addEventListener("click", (e) => {
+	e.stopPropagation();
+	setSaveMenuOpen(!saveMenuOpen);
+});
+el("dv-save-menu").addEventListener("click", (e) => {
+	e.stopPropagation();
+	const item = e.target.closest("button[data-kb]");
+	if (!item) return;
+	void saveNoteToKnowledge(item.dataset.kb);
 });
 el("dv-copy-menu").addEventListener("click", (e) => {
 	e.stopPropagation();
@@ -3475,6 +3581,10 @@ document.addEventListener("keydown", (e) => {
 		}
 		// 对话栏优先：流式中 Esc = 停止生成，否则交给原有抽屉/面板链
 		if (chat.handleEscape()) return;
+		if (saveMenuOpen) {
+			setSaveMenuOpen(false);
+			return;
+		}
 		if (state.sortOpen) {
 			setSortMenuOpen(false);
 			return;
@@ -3502,11 +3612,12 @@ document.addEventListener("keydown", (e) => {
 });
 // 点击侧条菜单（设置/复制）外关闭（照过滤菜单的 composedPath 判断）
 document.addEventListener("click", (e) => {
-	if (!state.settingsOpen && !state.copyOpen) return;
+	if (!state.settingsOpen && !state.copyOpen && !saveMenuOpen) return;
 	const path = typeof e.composedPath === "function" ? e.composedPath() : [];
 	const inside = (id) => path.some((node) => node instanceof Element && node.id === id) || e.target.closest?.(`#${id}`);
 	if (state.settingsOpen && !inside("dv-settings-root")) setSettingsOpen(false);
 	if (state.copyOpen && !inside("dv-copy-root")) setCopyMenuOpen(false);
+	if (saveMenuOpen && !inside("dv-save-root")) setSaveMenuOpen(false);
 });
 // 回到前台立即同步一次（标签页隐藏期间轮询暂停；走 etag 增量，未变则开销极小）
 document.addEventListener("visibilitychange", () => {
