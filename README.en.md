@@ -65,8 +65,8 @@ Ask pi directly in the browser about any trajectory session — answers come fro
 Index-style notes distilled from trajectories: jump back to the source event, never a copy.
 
 - Detail toolbar "☆ Save as note" → pick a collection (default Inbox)
-- Knowledge page: collections (＋ new, right-click rename/delete), search, note rows (checkbox/kind/excerpt/source)
-- Open a note → jumps to the trajectory detail; check notes → add to chat context (current session only for now)
+- Two-column knowledge page: left = collections (＋ new, right-click rename/delete), main = search + note rows (checkbox/kind/excerpt/source)
+- Open a note → popup with index info and "open trajectory detail"; check notes → add to chat context (current session only for now)
 
 ### TUI question panel · question-panel
 

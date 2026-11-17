@@ -1,65 +1,20 @@
 /*
- * knowledge.css — 知识页：布局骨架照 sider-view 的 Wisebase（72 顶栏｜216 侧栏｜主列｜340 详情），
- * 控件用本项目的 dsh 风格 token（幽灵按钮、列表行、.menu 菜单）。
+ * knowledge.css — 知识页。
+ * 两列：左列知识库目录（应用侧栏 #knowledge-section）＋ 主列笔记列表；详情用居中弹窗。
+ * 控件沿用本项目的 dsh 风格 token（幽灵按钮、列表行、.menu 菜单）。
  */
 
-.kb {
+.knowledge-side-root {
 	display: flex;
 	flex-direction: column;
-	min-height: 100%;
-	color: var(--dsw-alias-label-primary);
-	font: var(--dsw-font-xs-13);
-}
-
-.kb-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 20px;
-	height: 72px;
-	padding: 0 28px;
-	border-bottom: 1px solid var(--dsw-alias-border-l1);
-	flex: none;
-}
-
-.kb-brand {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-}
-
-.kb-mark {
-	color: var(--dsw-alias-state-business-primary);
-	font-size: 18px;
-}
-
-.kb-brand h1 {
-	margin: 0;
-	font-size: 21px;
-	font-weight: 650;
-}
-
-.kb-brand > span:last-child {
-	color: var(--dsw-alias-label-tertiary);
-	font-size: 12px;
-}
-
-.kb-body {
-	display: flex;
 	min-height: 0;
-	flex: 1;
 }
 
-/* ------------------------------------------------ 侧栏 */
-
-.kb-side {
-	width: 216px;
-	flex: none;
-	padding: 20px 12px;
-	border-right: 1px solid var(--dsw-alias-border-l1);
+.kb-side-inner {
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
+	padding: 2px 0 8px;
 }
 
 .kb-nav {
@@ -78,7 +33,7 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
-	padding: 9px 10px;
+	padding: 8px 10px;
 	border: 0;
 	border-radius: var(--dsw-radius-md);
 	background: transparent;
@@ -132,11 +87,21 @@
 	border-color: var(--dsw-alias-state-business-primary);
 }
 
-/* ------------------------------------------------ 主列 */
+.kb-rename {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 4px;
+}
 
-.kb-main {
-	flex: 1;
-	min-width: 0;
+.kb-rename-actions {
+	display: flex;
+	gap: 6px;
+}
+
+/* ------------------------------------------------ 主列（挂在 #knowledge-view） */
+
+#knowledge-view .kb-main {
 	max-width: 1100px;
 	padding: 28px 32px 24px;
 }
@@ -219,8 +184,7 @@
 	border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
 
-.kb-row:hover,
-.kb-row.is-open {
+.kb-row:hover {
 	background: var(--dsw-specific-sidebar-nav-item-hover);
 }
 
@@ -298,32 +262,43 @@
 }
 
 .kb-error {
-	margin-bottom: 12px;
+	padding: 6px 8px;
 	color: var(--dsw-alias-state-error-primary);
 	font-size: 12px;
 }
 
-/* ------------------------------------------------ 详情栏 */
+/* ------------------------------------------------ 详情弹窗 */
 
-.kb-detail {
-	width: 340px;
-	flex: none;
-	padding: 24px;
-	border-left: 1px solid var(--dsw-alias-border-l1);
+.kb-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 400;
+	display: grid;
+	place-items: center;
+	background: rgba(0, 0, 0, 0.18);
+}
+
+.kb-modal {
+	width: min(560px, 92vw);
+	max-height: 80vh;
+	overflow: auto;
+	padding: 20px 22px;
+	border-radius: var(--dsw-radius-lg);
 	background: var(--dsw-alias-bg-layer-2);
+	box-shadow: var(--dsw-elevation-prominent);
 }
 
-.kb-detail-body h2 {
-	margin: 10px 0;
-	font-size: 17px;
-	line-height: 1.4;
-	word-break: break-word;
-}
-
-.kb-detail-top {
+.kb-modal-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+}
+
+.kb-modal h2 {
+	margin: 10px 0;
+	font-size: 18px;
+	line-height: 1.4;
+	word-break: break-word;
 }
 
 .kb-icon-btn {
@@ -378,27 +353,6 @@
 	line-height: 1.6;
 }
 
-.kb-detail-empty {
-	color: var(--dsw-alias-label-tertiary);
-	text-align: center;
-	padding-top: 40px;
-	font-size: 12px;
-}
-
-.kb-rename-bar {
-	position: fixed;
-	left: 50%;
-	top: 50%;
-	transform: translate(-50%, -50%);
-	z-index: 200;
-	display: flex;
-	gap: 8px;
-	padding: 14px;
-	border-radius: var(--dsw-radius-md);
-	background: var(--dsw-alias-bg-layer-2);
-	box-shadow: var(--dsw-elevation-prominent);
-}
-
 .kb-menu {
-	z-index: 300;
+	z-index: 500;
 }

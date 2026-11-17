@@ -791,20 +791,23 @@ const check = (label, cond, extra = "") => {
 			styleSourceCompat.includes(".activity-slot"),
 	);
 	check(
-		"知识页：Wisebase 骨架 + dsh 风格控件（目录/右键菜单/搜索/行/详情栏）",
-		indexSource.includes('id="knowledge-root"') &&
+		"知识页：两列（左列目录＋主列笔记）＋弹窗详情，控件用本项目元素",
+		indexSource.includes('id="knowledge-side-root"') &&
+			indexSource.includes('id="knowledge-root"') &&
 			indexSource.includes('href="/knowledge.css"') &&
-			appSource.includes('mountKnowledge(el("knowledge-root"), knowledgeBridge())') &&
+			appSource.includes('mountKnowledge(el("knowledge-side-root"), el("knowledge-root"), knowledgeBridge())') &&
+			appSource.includes('el("agent-rail").hidden = id === "knowledge"') &&
 			appSource.includes("function openNoteInTrace") &&
 			appSource.includes("function addNotesToChat") &&
 			knowledgeSource.includes("重命名知识库") &&
 			knowledgeSource.includes("删除知识库") &&
 			knowledgeSource.includes("打开轨迹详情") &&
-			knowledgeSource.includes("kb-side") &&
-			knowledgeSource.includes("kb-detail") &&
-			knowledgeCss.includes("width: 216px") &&
-			knowledgeCss.includes("width: 340px") &&
-			!knowledgeSource.includes("wise-"),
+			knowledgeSource.includes("kb-overlay") &&
+			knowledgeSource.includes("kb-modal") &&
+			!knowledgeSource.includes("kb-detail\"") &&
+			!knowledgeSource.includes("wise-") &&
+			!knowledgeCss.includes(".kb-side {") &&
+			!knowledgeCss.includes(".kb-detail {"),
 	);
 	check(
 		"详情工具栏「保存为笔记」：菜单列知识库并写入索引（暂存箱默认）",

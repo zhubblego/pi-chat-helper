@@ -3421,7 +3421,9 @@ function switchWorkspace(id) {
 	closeSessionMenu();
 	setSourceMenuOpen(false);
 	if (id === "trace") main.scrollTop = 0;
-	if (id === "knowledge") mountKnowledge(el("knowledge-root"), knowledgeBridge());
+	// 知识工作区：左列换成知识库目录（对话来源栏收起），主列是笔记列表
+	el("agent-rail").hidden = id === "knowledge";
+	if (id === "knowledge") mountKnowledge(el("knowledge-side-root"), el("knowledge-root"), knowledgeBridge());
 }
 
 document.querySelectorAll(".workspace-tab").forEach((tab) => {
