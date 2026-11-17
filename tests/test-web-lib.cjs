@@ -804,10 +804,11 @@ const check = (label, cond, extra = "") => {
 			knowledgeSource.includes("重命名知识库") &&
 			knowledgeSource.includes("删除知识库") &&
 			knowledgeSource.includes("打开轨迹详情") &&
-			knowledgeSource.includes("ev-panel") &&
-			knowledgeSource.includes("kb-note-overlay") &&
-			knowledgeSource.includes("ev-panel-resize") &&
-			knowledgeCss.includes(".kb-note-overlay") &&
+			knowledgeSource.includes("bridgeRef?.openEvent(note)") &&
+			knowledgeSource.includes("删除笔记（只删链接）") &&
+			appSource.includes("openPanel(note.eventId)") &&
+			appSource.includes("await pollSession(true);") &&
+			!knowledgeSource.includes("kb-note-overlay") &&
 			!knowledgeSource.includes("wise-") &&
 			!knowledgeCss.includes(".kb-side {") &&
 			!knowledgeCss.includes(".kb-detail {"),

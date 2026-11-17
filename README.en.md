@@ -66,7 +66,7 @@ Index-style notes distilled from trajectories: jump back to the source event, ne
 
 - Detail toolbar "☆ Save as note" → pick a collection (default Inbox)
 - Two-column knowledge page: left = collections (＋ new, right-click rename/delete), main = search + note rows (checkbox/kind/excerpt/source)
-- Open a note → panel styled like the trajectory detail (draggable/resizable) with index info and "open trajectory detail"; check notes → add to chat context (current session only for now)
+- Click a note → opens the very same trajectory detail panel (real event content); right-click a note row to delete the link; check notes → add to chat context (current session only for now)
 
 ### TUI question panel · question-panel
 

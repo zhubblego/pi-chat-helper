@@ -267,29 +267,7 @@
 	font-size: 12px;
 }
 
-/* ------------------------------------------------ 笔记详情：复用轨迹详情的 .ev-overlay/.ev-panel 样式 */
-
-.kb-note-overlay {
-	z-index: 320;
-}
-
-.kb-note-overlay .dv-body {
-	max-height: none;
-}
-
-.kb-detail-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-	margin: 16px 0 8px;
-}
-
-.kb-hint {
-	color: var(--dsw-alias-label-tertiary);
-	font-size: 11px;
-	line-height: 1.6;
-}
-
+/* 笔记右键菜单层级 */
 .kb-menu {
 	z-index: 500;
 }

@@ -2612,6 +2612,16 @@ function openNoteInTrace(note) {
 	if (note.sessionId && note.sessionId !== state.selectedId) selectSession(note.sessionId);
 	pendingOpen = note.eventId ?? null;
 	switchWorkspace("trace");
+	// 会话已在当前页面加载过时 pollSession 会走 changed=false 分支、不消费 pendingOpen：
+	// 能直接找到事件就立即打开，否则强制拉一次投影再走 pendingOpen 流程。
+	void (async () => {
+		if (findEvent(note.eventId)) {
+			pendingOpen = null;
+			openPanel(note.eventId);
+			return;
+		}
+		await pollSession(true);
+	})();
 }
 
 /** 知识页：勾选的笔记加入对话上下文（当前只支持当前会话的事件 id）。 */
