@@ -4,10 +4,10 @@
  * 两列结构：左列＝知识库目录（挂在应用左侧栏 #knowledge-section），主列＝笔记列表；
  * 控件用本项目（dsh 风格）的元素与 token。点笔记弹出详情弹窗（不再占第三列）。
  *
- * 笔记 = 指向轨迹事件的索引（source/session/event），不复制正文；
- * 删除笔记/知识库只删索引链接，不碰会话内容。
+ * 笔记 = 轨迹事件内容的完整副本（HTML 快照＋纯文本，存 SQLite）；点笔记在页内弹窗查看，
+ * 不跳转轨迹页。删除笔记/知识库只删副本，不碰会话文件与原轨迹。
  */
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { h, render } from "preact";
 import htm from "htm";
 
@@ -40,6 +40,7 @@ const store = {
 	creating: false,
 	draft: "",
 	menu: null,
+	openNote: null,
 	error: "",
 	loaded: false,
 };
@@ -60,6 +61,18 @@ function useStore() {
 }
 
 let bridgeRef = null;
+
+/** 打开笔记详情：按需取正文（列表只带摘要）。 */
+async function openNote(id) {
+	update({ openNote: { id, loading: true } });
+	try {
+		const data = await api(`/api/knowledge/note?id=${encodeURIComponent(id)}`);
+		update({ openNote: data.note });
+	} catch (err) {
+		update({ openNote: null, error: err.message });
+	}
+}
+
 
 async function load() {
 	try {
@@ -114,7 +127,7 @@ async function deleteNote(id) {
 		await api("/api/knowledge/note", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
 		const selected = new Set(store.selected);
 		selected.delete(id);
-		update({ selected });
+		update({ selected, openNote: store.openNote?.id === id ? null : store.openNote });
 		await load();
 	} catch (err) {
 		update({ error: err.message });
@@ -183,11 +196,11 @@ function Sidebar() {
 			? html`<div class="menu kb-menu" style=${{ left: `${s.menu.x}px`, top: `${s.menu.y}px`, position: "fixed" }} role="menu">
 					${s.menu.confirm
 						? html`<button class="menu-item" type="button" role="menuitem" onClick=${() => void deleteCollection(s.menu.id)}>
-								<span class="menu-item-label">确认删除知识库（只删链接）</span>
+								<span class="menu-item-label">确认删除知识库及其笔记副本</span>
 							</button>`
 						: s.menu.noteId
 							? html`<button class="menu-item" type="button" role="menuitem" onClick=${() => void deleteNote(s.menu.noteId)}>
-									<span class="menu-item-label">删除笔记（只删链接）</span>
+									<span class="menu-item-label">删除笔记</span>
 								</button>`
 							: html`<button class="menu-item" type="button" role="menuitem" onClick=${() => {
 									const collection = s.collections.find((c) => c.id === s.menu.id);
@@ -224,6 +237,108 @@ function Sidebar() {
 
 // ---------------------------------------------------------------- 主列：工具条 + 搜索 + 笔记行
 
+/** 笔记详情面板快照位置（本页面内保留，跟随拖动/缩放）。 */
+const panelBox = { x: 0, y: 0, w: 0, h: 0 };
+
+/** 笔记详情：与轨迹页详情同一个 .ev-overlay/.ev-panel 外壳（拖动、缩放、徽标行、正文样式一致）。 */
+function NotePanel({ note, onClose }) {
+	const panelRef = useRef(null);
+	useEffect(() => {
+		const key = (event) => {
+			if (event.key === "Escape") onClose();
+		};
+		document.addEventListener("keydown", key);
+		return () => document.removeEventListener("keydown", key);
+	}, [onClose]);
+	useEffect(() => {
+		const panel = panelRef.current;
+		if (!panel) return undefined;
+		if (panelBox.w) panel.style.width = `${panelBox.w}px`;
+		if (panelBox.h) panel.style.height = `${panelBox.h}px`;
+		panel.style.transform = `translate(${panelBox.x}px, ${panelBox.y}px)`;
+		const drag = (mode) => (event) => {
+			if (event.button !== undefined && event.button !== 0) return;
+			const startX = event.clientX;
+			const startY = event.clientY;
+			const rect = panel.getBoundingClientRect();
+			const base = { x: panelBox.x, y: panelBox.y, w: rect.width, h: rect.height };
+			const move = (ev) => {
+				const dx = ev.clientX - startX;
+				const dy = ev.clientY - startY;
+				if (mode === "move") {
+					panelBox.x = base.x + dx;
+					panelBox.y = base.y + dy;
+					panel.style.transform = `translate(${panelBox.x}px, ${panelBox.y}px)`;
+				} else {
+					panelBox.w = Math.max(480, base.w + dx);
+					panelBox.h = Math.max(240, base.h + dy);
+					panel.style.width = `${panelBox.w}px`;
+					panel.style.height = `${panelBox.h}px`;
+				}
+			};
+			const up = () => {
+				document.removeEventListener("pointermove", move);
+				document.removeEventListener("pointerup", up);
+			};
+			document.addEventListener("pointermove", move);
+			document.addEventListener("pointerup", up);
+			event.preventDefault();
+		};
+		const head = panel.querySelector(".ev-panel-head");
+		const resize = panel.querySelector(".ev-panel-resize");
+		const onHead = (event) => {
+			if (event.target instanceof Element && event.target.closest("button")) return;
+			drag("move")(event);
+		};
+		const onResize = drag("resize");
+		head?.addEventListener("pointerdown", onHead);
+		resize?.addEventListener("pointerdown", onResize);
+		return () => {
+			head?.removeEventListener("pointerdown", onHead);
+			resize?.removeEventListener("pointerdown", onResize);
+		};
+	}, [note.id]);
+	const meta = Array.isArray(note.meta) ? note.meta : [];
+	const copyBody = async () => {
+		try {
+			await navigator.clipboard.writeText(String(note.contentText ?? ""));
+		} catch {
+			/* 剪贴板被拒时不影响阅读 */
+		}
+	};
+	return html`<div class="ev-overlay kb-note-overlay">
+		<article class="ev-panel" role="dialog" aria-modal="false" aria-label="笔记详情" ref=${panelRef}>
+			<header class="ev-panel-head">
+				<span class="ev-panel-grip" aria-hidden="true">⠿</span>
+				<div class="ev-panel-tools">
+					<button class="dv-tool-btn" type="button" title="复制正文" aria-label="复制正文" onClick=${() => void copyBody()}>⧉</button>
+				</div>
+				<div class="ev-panel-close">
+					<button class="dv-tool-btn" type="button" title="关闭" aria-label="关闭详情" onClick=${onClose}>✕</button>
+				</div>
+			</header>
+			<div class="dv-meta">
+				<span class="chip"><span>类型</span><b>${KIND_LABEL[note.kind] ?? note.kind}</b></span>
+				<span class="chip"><span>来源</span><b>${note.source}</b></span>
+				<span class="chip"><span>会话</span><b>#${shortId(note.sessionId)}</b></span>
+				<span class="chip"><span>保存</span><b>${stamp(note.createdAt)}</b></span>
+				${meta.map(
+					(item) => html`<span class=${`chip ${item.err ? "err" : ""}`.trim()}>
+						${item.label ? html`<span>${item.label}</span>` : null}
+						<b>${item.value}</b>
+					</span>`,
+				)}
+			</div>
+			<div class="dv-body" dangerouslySetInnerHTML=${{ __html: String(note.contentHtml ?? "") }} />
+			<div class="kb-detail-actions">
+				<button class="kb-btn" type="button" onClick=${() => void bridgeRef?.addToChat([note])}>加入对话</button>
+				<button class="kb-btn is-danger" type="button" onClick=${() => void deleteNote(note.id)}>删除笔记</button>
+			</div>
+			<span class="ev-panel-resize" aria-hidden="true"></span>
+		</article>
+	</div>`;
+}
+
 function Main() {
 	const s = useStore();
 	const activeCollection = s.collections.find((c) => c.id === s.activeId) ?? s.collections[0] ?? null;
@@ -249,17 +364,18 @@ function Main() {
 				<h2>${activeCollection?.name ?? "知识库"}</h2>
 			</div>
 			${s.selected.size
-				? html`<button class="kb-btn is-primary" type="button" onClick=${() => bridgeRef?.addToChat(s.notes.filter((note) => s.selected.has(note.id)))}>
+				? html`<button class="kb-btn is-primary" type="button" onClick=${() => void bridgeRef?.addToChat(s.notes.filter((note) => s.selected.has(note.id)))}>
 						加入对话（${s.selected.size}）
 					</button>`
 				: null}
 		</div>
 		<input class="kb-search" type="search" placeholder="搜索标题或摘要" value=${s.query} onInput=${(event) => update({ query: event.currentTarget.value })} />
+		${s.openNote && !s.openNote.loading ? html`<${NotePanel} note=${s.openNote} onClose=${() => update({ openNote: null })} />` : null}
 		<ul class="kb-list" role="list">
 			${!s.loaded
 				? html`<li class="kb-empty">加载中…</li>`
 				: visibleNotes.length === 0
-					? html`<li class="kb-empty">${s.query ? "没有匹配的笔记" : "这个目录还没有笔记：到轨迹详情点「保存为笔记」"}</li>`
+					? html`<li class="kb-empty">${s.query ? "没有匹配的笔记" : "这个目录还没有笔记：到轨迹详情点「保存为笔记」（会把完整内容复制进来）"}</li>`
 					: visibleNotes.map(
 							(note) => html`<li
 								key=${note.id}
@@ -276,7 +392,7 @@ function Main() {
 									checked=${s.selected.has(note.id)}
 									onChange=${() => toggleSelected(note.id)}
 								/>
-								<button class="kb-row-main" type="button" title="打开轨迹详情" onClick=${() => bridgeRef?.openEvent(note)}>
+								<button class="kb-row-main" type="button" title="查看笔记内容" onClick=${() => void openNote(note.id)}>
 									<span class="kb-row-title">
 										<strong>${note.title || note.excerpt || note.eventId}</strong>
 										<span class="kb-kind">${KIND_LABEL[note.kind] ?? note.kind}</span>

@@ -2539,7 +2539,7 @@ async function copyPanel(mode) {
 }
 
 // ---------------------------------------------------------------------------
-// 知识库（笔记＝轨迹索引）：详情面板「保存为笔记」、知识页桥接
+// 知识库（笔记＝轨迹内容副本）：详情面板「保存为笔记」快照、知识页桥接
 // ---------------------------------------------------------------------------
 
 let saveMenuOpen = false;
@@ -2575,11 +2575,34 @@ async function renderSaveMenu() {
 	}
 }
 
-/** 把当前详情事件存成笔记索引（collectionId 缺省为暂存箱）。 */
+/** 徽标行快照（与详情面板同一份 DOM，保证笔记里的元信息一致）。 */
+function snapshotMeta() {
+	return [...el("dv-meta").querySelectorAll(".chip")].map((chip) => {
+		// chipNode 把标签放在 .chip 的直接文本节点里，值在 <b> 里
+		const label = [...chip.childNodes]
+			.filter((node) => node.nodeType === Node.TEXT_NODE)
+			.map((node) => node.textContent ?? "")
+			.join("")
+			.trim();
+		return { label, value: chip.querySelector("b")?.textContent ?? "", err: chip.classList.contains("err") };
+	});
+}
+
+/**
+ * 把当前详情事件**完整复制**成一篇笔记（collectionId 缺省为暂存箱）。
+ * 正文取详情面板的 DOM 快照（HTML）＋纯文本：与轨迹页详情逐像素一致，
+ * 且脱离原会话后仍可读；原轨迹与会话文件不受影响。
+ */
 async function saveNoteToKnowledge(collectionId) {
 	const id = state.openId;
 	const view = id ? findEvent(id) : null;
 	if (!id || !view) return;
+	// 截断事件先拉全文，避免只复制到预览
+	if (view.truncated && !(state.openFull && state.openFull.id === id)) {
+		setSync("正在加载全文…", "warn");
+		await loadFull(id);
+	}
+	const body = el("dv-body");
 	const title = `${eventTagLabel(view)} ${view.preview ?? ""}`.trim().slice(0, 160) || id;
 	try {
 		const res = await fetch("/api/knowledge/note", {
@@ -2593,54 +2616,58 @@ async function saveNoteToKnowledge(collectionId) {
 				kind: view.kind,
 				title,
 				excerpt: String(view.preview ?? "").slice(0, 300),
+				projectPath: state.data?.meta?.projectPath ?? undefined,
+				contentHtml: body.innerHTML.slice(0, 2_000_000),
+				contentText: String(body.innerText ?? "").slice(0, 500_000),
+				meta: snapshotMeta(),
 			}),
 		});
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
 		setSaveMenuOpen(false);
-		setSync("已保存为笔记（索引）", "ok");
+		setSync("已保存笔记（完整内容副本）", "ok");
 		void refreshKnowledge();
 	} catch (err) {
 		setSync(`保存笔记失败：${err.message}`, "warn");
 	}
 }
 
-/** 知识页：点笔记 → 切到对应会话并打开该事件详情（不复制正文）。 */
-function openNoteInTrace(note) {
-	if (!note) return;
-	if (note.source && note.source !== state.source) switchSource(note.source);
-	if (note.sessionId && note.sessionId !== state.selectedId) selectSession(note.sessionId);
-	pendingOpen = note.eventId ?? null;
-	switchWorkspace("trace");
-	// 会话已在当前页面加载过时 pollSession 会走 changed=false 分支、不消费 pendingOpen：
-	// 能直接找到事件就立即打开，否则强制拉一次投影再走 pendingOpen 流程。
-	void (async () => {
-		if (findEvent(note.eventId)) {
-			pendingOpen = null;
-			openPanel(note.eventId);
-			return;
+/**
+ * 知识页：勾选的笔记「加入对话」。
+ * 笔记是完整内容副本，直接拼进对话输入框（末尾追加），不依赖原会话是否还在。
+ * 单次最多 5 篇、单篇 20k 字符，避免把输入框和上下文撑爆。
+ */
+async function addNotesToChat(notes) {
+	const list = (Array.isArray(notes) ? notes : []).slice(0, 5);
+	if (!list.length) return;
+	const input = el("chat-input");
+	const parts = [];
+	for (const note of list) {
+		let text = note.contentText ?? "";
+		if (!text) {
+			try {
+				const res = await fetch(`/api/knowledge/note?id=${encodeURIComponent(note.id)}`, { headers: { accept: "application/json" } });
+				const data = await res.json().catch(() => null);
+				if (res.ok) text = data?.note?.contentText ?? "";
+			} catch {
+				text = "";
+			}
 		}
-		await pollSession(true);
-	})();
-}
-
-/** 知识页：勾选的笔记加入对话上下文（当前只支持当前会话的事件 id）。 */
-function addNotesToChat(notes) {
-	const list = Array.isArray(notes) ? notes : [];
-	const same = list.filter((note) => note.source === state.source && note.sessionId === state.selectedId);
-	const skipped = list.length - same.length;
-	if (same.length === 0) {
-		setSync("只能加入当前会话的笔记（跨会话支持待做）", "warn");
-		return;
+		const heading = `【笔记：${note.title || note.eventId}】`;
+		parts.push(`${heading}\n${String(text).trim().slice(0, 20_000)}`);
 	}
-	for (const note of same) state.selectedEvs.add(note.eventId);
-	saveChatContext();
-	chat.onSelectionChanged();
-	setSync(`已加入 ${same.length} 条笔记到对话上下文${skipped ? `（跳过 ${skipped} 条其它会话的）` : ""}`, "ok");
+	const block = parts.join("\n\n");
+	const existing = input.value.trim();
+	input.value = existing ? `${existing}\n\n${block}` : block;
+	input.dispatchEvent(new Event("input", { bubbles: true }));
+	setChatOpen(true);
+	input.focus();
+	input.select?.();
+	setSync(`已把 ${list.length} 篇笔记加入对话输入框`, "ok");
 }
 
 function knowledgeBridge() {
-	return { openEvent: openNoteInTrace, addToChat: addNotesToChat };
+	return { addToChat: addNotesToChat };
 }
 
 // ---------------------------------------------------------------------------

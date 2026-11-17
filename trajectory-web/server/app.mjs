@@ -727,6 +727,21 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 				try {
+					// GET /api/knowledge/note?id=… ：取单篇笔记正文（HTML 快照＋纯文本＋徽标）
+					if (req.method === "GET" || req.method === "HEAD") {
+						const id = url.searchParams.get("id") ?? "";
+						if (!id) {
+							sendJson(res, 400, { error: "缺少 id" });
+							return;
+						}
+						const note = stateDb.getKnowledgeNote(id);
+						if (!note) {
+							sendJson(res, 404, { error: "笔记不存在" });
+							return;
+						}
+						sendJson(res, 200, { ok: true, note });
+						return;
+					}
 					if (req.method === "POST") {
 						sendJson(res, 200, { ok: true, note: stateDb.addKnowledgeNote(body) });
 						return;

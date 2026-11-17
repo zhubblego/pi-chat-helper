@@ -111,7 +111,10 @@ CREATE TABLE IF NOT EXISTS knowledge_note (
 	title TEXT NOT NULL DEFAULT '',
 	excerpt TEXT NOT NULL DEFAULT '',
 	project_path TEXT,
-	created_at TEXT NOT NULL
+	created_at TEXT NOT NULL,
+	content_html TEXT NOT NULL DEFAULT '',
+	content_text TEXT NOT NULL DEFAULT '',
+	meta_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_note_collection ON knowledge_note(collection_id);
@@ -225,6 +228,15 @@ function bumpRevision(db) {
 
 function ensureSchema(db) {
 	db.exec(SCHEMA_SQL);
+	// 笔记 v2：从「轨迹索引」改为「内容副本」，老库补三列（HTML 快照/纯文本/徽标）
+	const noteCols = new Set(db.prepare("PRAGMA table_info(knowledge_note)").all().map((row) => row.name));
+	for (const [name, ddl] of [
+		["content_html", "TEXT NOT NULL DEFAULT ''"],
+		["content_text", "TEXT NOT NULL DEFAULT ''"],
+		["meta_json", "TEXT NOT NULL DEFAULT '[]'"],
+	]) {
+		if (!noteCols.has(name)) db.exec(`ALTER TABLE knowledge_note ADD COLUMN ${name} ${ddl}`);
+	}
 	const existing = metaGet(db, "schema_version");
 	if (existing === null) {
 		metaSet(db, "schema_version", String(STATE_DB_SCHEMA_VERSION));
@@ -848,7 +860,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	}
 
 
-	// ---------------------------------------------------------------- 知识库（笔记＝轨迹索引，不存正文副本）
+	// ---------------------------------------------------------------- 知识库（笔记＝轨迹内容的完整副本，存 SQLite；目录为一级）
 
 	const INBOX_ID = "inbox";
 
@@ -883,11 +895,33 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		const notes = db
 			.prepare(
 				`SELECT id, collection_id AS collectionId, source, session_id AS sessionId, event_id AS eventId, kind,
-				        title, excerpt, project_path AS projectPath, created_at AS createdAt
+				        title, excerpt, project_path AS projectPath, created_at AS createdAt,
+				        length(content_text) AS charCount
 				 FROM knowledge_note ORDER BY created_at DESC`,
 			)
 			.all();
 		return { collections, notes };
+	}
+
+	/** 单篇笔记全文（列表不带正文，点开时按需取）。 */
+	function getKnowledgeNote(id) {
+		assertOpen();
+		const row = db
+			.prepare(
+				`SELECT id, collection_id AS collectionId, source, session_id AS sessionId, event_id AS eventId, kind,
+				        title, excerpt, project_path AS projectPath, created_at AS createdAt,
+				        content_html AS contentHtml, content_text AS contentText, meta_json AS metaJson
+				 FROM knowledge_note WHERE id = ?`,
+			)
+			.get(String(id ?? ""));
+		if (!row) return null;
+		let meta = [];
+		try {
+			meta = JSON.parse(row.metaJson || "[]");
+		} catch {
+			meta = [];
+		}
+		return { ...row, metaJson: undefined, meta: Array.isArray(meta) ? meta : [] };
 	}
 
 	function createKnowledgeCollection(name) {
@@ -916,7 +950,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	}
 
 	/**
-	 * 删除知识库：只删「指向轨迹的链接」（该目录下的笔记索引），不碰会话文件与轨迹内容；
+	 * 删除知识库：连同目录下的笔记副本一起删除（只动知识库自己的 SQLite 数据，不碰轨迹与会话文件）；
 	 * 暂存箱自身不可删。
 	 */
 	function deleteKnowledgeCollection(id) {
@@ -942,10 +976,21 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		for (const key of ["source", "sessionId", "eventId", "kind"]) {
 			if (!isNonEmptyString(input[key])) throw new TypeError(`笔记缺少 ${key}`);
 		}
+		const contentHtml = String(input.contentHtml ?? "");
+		const contentText = String(input.contentText ?? "");
+		if (!contentHtml.trim() && !contentText.trim()) throw new TypeError("笔记缺少正文（contentHtml/contentText）");
+		if (contentHtml.length > 2_000_000) throw new TypeError("笔记正文过大（HTML 上限 2M 字符）");
+		if (contentText.length > 500_000) throw new TypeError("笔记正文过大（文本上限 500K 字符）");
+		let metaJson = "[]";
+		if (input.meta !== undefined) {
+			const meta = Array.isArray(input.meta) ? input.meta : [];
+			metaJson = JSON.stringify(meta.slice(0, 40)).slice(0, 40_000);
+		}
+		const excerpt = String(input.excerpt ?? contentText).replace(/\s+/g, " ").trim().slice(0, 500);
 		const id = `note-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 		db.prepare(
-			`INSERT INTO knowledge_note (id, collection_id, source, session_id, event_id, kind, title, excerpt, project_path, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO knowledge_note (id, collection_id, source, session_id, event_id, kind, title, excerpt, project_path, created_at, content_html, content_text, meta_json)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		).run(
 			id,
 			collectionId,
@@ -954,9 +999,12 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 			String(input.eventId),
 			String(input.kind),
 			String(input.title ?? "").slice(0, 200),
-			String(input.excerpt ?? "").slice(0, 500),
+			excerpt,
 			typeof input.projectPath === "string" ? input.projectPath : null,
 			timestamp,
+			contentHtml,
+			contentText,
+			metaJson,
 		);
 		return { id, collectionId };
 	}
@@ -995,6 +1043,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		writeContextNext,
 		promoteContext,
 		listKnowledge,
+		getKnowledgeNote,
 		createKnowledgeCollection,
 		renameKnowledgeCollection,
 		deleteKnowledgeCollection,

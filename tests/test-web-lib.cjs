@@ -791,24 +791,24 @@ const check = (label, cond, extra = "") => {
 			styleSourceCompat.includes(".activity-slot"),
 	);
 	check(
-		"知识页：两列（左列目录＋主列笔记）＋弹窗详情，控件用本项目元素",
+		"知识页：两列（左列目录＋主列笔记）＋页内详情面板（复刻轨迹详情），笔记存内容副本",
 		indexSource.includes('id="knowledge-side-root"') &&
 			indexSource.includes('id="knowledge-root"') &&
 			indexSource.includes('href="/knowledge.css"') &&
 			appSource.includes('mountKnowledge(el("knowledge-side-root"), el("knowledge-root"), knowledgeBridge())') &&
 			appSource.includes('el("agent-rail").hidden = id === "knowledge"') &&
-			appSource.includes("function openNoteInTrace") &&
-			appSource.includes("function addNotesToChat") &&
 			appSource.includes("void refreshKnowledge()") &&
-			knowledgeSource.includes("export function refreshKnowledge"),
+			knowledgeSource.includes("export function refreshKnowledge") &&
+			appSource.includes("function addNotesToChat") &&
+			appSource.includes("contentHtml: body.innerHTML") &&
+			appSource.includes("contentText: String(body.innerText") &&
+			!appSource.includes("function openNoteInTrace") &&
 			knowledgeSource.includes("重命名知识库") &&
 			knowledgeSource.includes("删除知识库") &&
-			knowledgeSource.includes("打开轨迹详情") &&
-			knowledgeSource.includes("bridgeRef?.openEvent(note)") &&
-			knowledgeSource.includes("删除笔记（只删链接）") &&
-			appSource.includes("openPanel(note.eventId)") &&
-			appSource.includes("await pollSession(true);") &&
-			!knowledgeSource.includes("kb-note-overlay") &&
+			knowledgeSource.includes("dangerouslySetInnerHTML") &&
+			knowledgeSource.includes("ev-panel") &&
+			knowledgeSource.includes("kb-note-overlay") &&
+			knowledgeSource.includes("openNote(note.id)") &&
 			!knowledgeSource.includes("wise-") &&
 			!knowledgeCss.includes(".kb-side {") &&
 			!knowledgeCss.includes(".kb-detail {"),

@@ -102,8 +102,11 @@
 /* ------------------------------------------------ 主列（挂在 #knowledge-view） */
 
 #knowledge-view .kb-main {
-	max-width: 1100px;
-	padding: 28px 32px 24px;
+	/* 铺满主列：右侧不留空白（原来 max-width 1100px 在宽屏下会空出一大块） */
+	width: 100%;
+	max-width: none;
+	box-sizing: border-box;
+	padding: 28px clamp(20px, 3vw, 48px) 24px;
 }
 
 .kb-toolbar {
@@ -265,6 +268,31 @@
 	padding: 6px 8px;
 	color: var(--dsw-alias-state-error-primary);
 	font-size: 12px;
+}
+
+/* ------------------------------------------------ 笔记详情：复用轨迹详情 .ev-overlay/.ev-panel 外壳 */
+
+.kb-note-overlay {
+	z-index: 320;
+}
+
+.kb-note-overlay .dv-body {
+	max-height: none;
+	padding-bottom: 8px;
+}
+
+.kb-note-overlay .kb-detail-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 0 16px 14px;
+	border-top: 1px solid var(--dsw-alias-border-l1);
+	padding-top: 12px;
+}
+
+/* 列表与详情里正文允许横向滚动（代码块不比轨迹页窄） */
+.kb-note-overlay .dv-body pre {
+	overflow-x: auto;
 }
 
 /* 笔记右键菜单层级 */

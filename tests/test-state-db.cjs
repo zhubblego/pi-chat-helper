@@ -252,17 +252,31 @@ function writeLines(file, lines) {
 		const created = state.createKnowledgeCollection("研究");
 		check("知识库：新建目录", created.id.startsWith("kb-") && created.name === "研究" && created.count === 0);
 		check("知识库：重命名目录", state.renameKnowledgeCollection(created.id, "研究资料").name === "研究资料");
-		const note = state.addKnowledgeNote({ collectionId: created.id, source: "pi", sessionId: "s1", eventId: "e1:p0", kind: "answer", title: "结论", excerpt: "摘要" });
-		check("知识库：写入笔记索引（只存引用）", note.collectionId === created.id);
+		const note = state.addKnowledgeNote({
+			collectionId: created.id,
+			source: "pi",
+			sessionId: "s1",
+			eventId: "e1:p0",
+			kind: "answer",
+			title: "结论",
+			excerpt: "摘要",
+			contentHtml: "<p>正文<strong>加粗</strong></p>",
+			contentText: "正文加粗",
+			meta: [{ label: "时间", value: "2026/1/1" }],
+		});
+		check("知识库：写入笔记（存内容副本）", note.collectionId === created.id);
 		const withNote = state.listKnowledge();
 		check("知识库：列表带笔记与计数", withNote.notes.length === 1 && withNote.collections.find((c) => c.id === created.id).count === 1);
+		check("知识库：列表不带正文（按需取）", withNote.notes[0].contentHtml === undefined && withNote.notes[0].charCount === 4);
+		const full = state.getKnowledgeNote(note.id);
+		check("知识库：按 id 取正文与徽标", full.contentHtml.includes("<strong>加粗</strong>") && full.contentText === "正文加粗" && full.meta.length === 1);
 		const removed = state.deleteKnowledgeCollection(created.id);
 		const after = state.listKnowledge();
-		check("知识库：删除目录只删索引链接（不碰轨迹）", removed.removed === 1 && after.notes.length === 0 && after.collections.length === 1);
+		check("知识库：删除目录连同笔记副本一起删", removed.removed === 1 && after.notes.length === 0 && after.collections.length === 1);
 		check("知识库：暂存箱不可删", throws(() => state.deleteKnowledgeCollection("inbox")));
-		const extra = state.addKnowledgeNote({ source: "pi", sessionId: "s1", eventId: "e2:p0", kind: "answer" });
-		check("知识库：删除笔记只删索引", state.deleteKnowledgeNote(extra.id).deleted === true && state.listKnowledge().notes.length === 0);
-		check("知识库：缺字段/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.createKnowledgeCollection("  ")));
+		const extra = state.addKnowledgeNote({ source: "pi", sessionId: "s1", eventId: "e2:p0", kind: "answer", contentText: "副本正文" });
+		check("知识库：删除笔记只删副本", state.deleteKnowledgeNote(extra.id).deleted === true && state.listKnowledge().notes.length === 0);
+		check("知识库：缺字段/空正文/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.addKnowledgeNote({ source: "pi", sessionId: "s", eventId: "e", kind: "answer" })) && throws(() => state.createKnowledgeCollection("  ")));
 	}
 
 	state.close();
