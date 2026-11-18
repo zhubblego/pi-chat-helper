@@ -3597,3 +3597,70 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .perspective-submenu[hidden] {
 	display: none;
 }
+
+/* ---------------------------------------------------------------- 压缩摘要：轮次徽标 + 区间分隔条 */
+
+/* 轮次头「已摘要」：灰蓝低饱和，和裁剪的删除线区分开 */
+.q-digest {
+	flex: none;
+	padding: 1px 7px;
+	border: 1px solid var(--dsw-static-deepseek-200);
+	border-radius: 999px;
+	background: var(--dsw-static-deepseek-50);
+	color: var(--dsw-alias-state-business-primary);
+	font: var(--dsw-font-xxxs-11);
+	cursor: pointer;
+}
+
+.q-digest:hover {
+	background: var(--dsw-static-deepseek-100);
+}
+
+body[data-ds-dark-theme] .q-digest {
+	border-color: var(--dsw-static-deepseek-800);
+	background: var(--dsw-static-deepseek-900);
+	color: var(--dsw-static-deepseek-300);
+}
+
+/* 分隔条占满整行（.ev 是 grid），作为压缩区的上下边界提示 */
+.summary-zone {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 2px 0 4px;
+	border-top: 1px dashed var(--dsw-alias-border-l2);
+}
+
+.summary-zone-text {
+	color: var(--dsw-alias-label-tertiary);
+	font: var(--dsw-font-xxxs-11);
+	letter-spacing: 0.01em;
+}
+
+.ev.is-zone-anchor {
+	border-left-color: var(--dsw-static-deepseek-300);
+}
+
+body[data-ds-dark-theme] .ev.is-zone-anchor {
+	border-left-color: var(--dsw-static-deepseek-700, var(--dsw-static-deepseek-800));
+}
+
+/* 点击徽标后闪现一次，便于定位 */
+.ev.is-flash {
+	animation: ev-flash 1.2s ease-out;
+}
+
+@keyframes ev-flash {
+	0% { background: var(--dsw-static-deepseek-100); }
+	100% { background: transparent; }
+}
+
+body[data-ds-dark-theme] .ev.is-flash {
+	animation-name: ev-flash-dark;
+}
+
+@keyframes ev-flash-dark {
+	0% { background: var(--dsw-static-deepseek-900); }
+	100% { background: transparent; }
+}

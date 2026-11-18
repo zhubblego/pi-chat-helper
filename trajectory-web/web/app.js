@@ -1565,6 +1565,24 @@ function renderEvent(ev, terms = [], cropped = false) {
 	}
 	const dataset = { eid: ev.id };
 	if (deriveTarget) dataset.derive = deriveTarget;
+	// 压缩摘要行：全量视图里当作区间分隔条，标出上方被摘要的轮数（模型视角不需要，摘要已在顶部）
+	const zoneNodes = [];
+	if (ev.kind === "compaction" && state.perspective !== "model" && state.summaryZone?.count) {
+		classes.push("is-zone-anchor");
+		const zone = state.summaryZone.zone ?? {};
+		const ratio = zone.chars && zone.summaryChars ? Math.max(1, Math.round(zone.chars / zone.summaryChars)) : null;
+		const detail = [
+			ratio ? `≈1/${ratio}` : "",
+			zone.chars ? `${fmtTokens(zone.chars)} 字符 → ${fmtTokens(zone.summaryChars)} 字符` : "",
+		].filter(Boolean).join(" · ");
+		zoneNodes.push(
+			h(
+				"div",
+				{ class: "summary-zone" },
+				h("span", { class: "summary-zone-text", text: `上方 ${state.summaryZone.count} 轮已摘要${detail ? ` · ${detail}` : ""}` }),
+			),
+		);
+	}
 	// 行级控件：剪刀（仅裁剪模式）与 checkbox（仅蒸馏选择模式）
 	const controls = [];
 	if (state.cropMode) {
@@ -1603,6 +1621,7 @@ function renderEvent(ev, terms = [], cropped = false) {
 			tabindex: "0",
 			title: deriveTarget ? `进入派生会话 ${taskShort(deriveName ?? "")}` : ev.preview,
 		},
+		...zoneNodes,
 		...controls,
 		h("span", { class: "ev-tag", text: deriveName ? "派生" : label }),
 		h("span", { class: "ev-preview" }, preview),
@@ -1650,6 +1669,48 @@ function renderTopicOverview() {
 	});
 }
 
+/** 压缩摘要区间：最后一次 compaction + 被它整轮摘掉的轮次（服务端只对最后一次打 inContext=false）。 */
+function summaryZoneInfo() {
+	const questions = state.data?.questions ?? [];
+	let compaction = null;
+	let compactionQ = null;
+	for (const q of questions) {
+		for (const ev of q.events ?? []) {
+			if (ev.kind === "compaction") {
+				compaction = ev;
+				compactionQ = q;
+			}
+		}
+	}
+	if (!compaction || !compactionQ) return null;
+	const summarized = new Set();
+	for (const q of questions) {
+		if (q.index < 0 || q.index >= compactionQ.index) continue;
+		const events = q.events ?? [];
+		if (events.length && events.every((ev) => ev.inContext === false)) summarized.add(q.index);
+	}
+	return { compId: compaction.id, compQIndex: compactionQ.index, summarized, count: summarized.size, zone: compaction.compaction?.zone ?? {} };
+}
+
+/** 点「已摘要」→ 展开对应轮次并闪一下压缩摘要行。 */
+function revealSummary(compId) {
+	const event = findEvent(compId);
+	if (!event) return;
+	const q = (state.data?.questions ?? []).find((item) => (item.events ?? []).some((ev) => ev.id === compId));
+	if (!q) return;
+	if (state.folded.has(q.index)) {
+		state.folded.delete(q.index);
+		renderMain();
+	}
+	requestAnimationFrame(() => {
+		const row = mainInner.querySelector(`.ev[data-eid="${CSS.escape(compId)}"]`);
+		if (!row) return;
+		row.scrollIntoView({ block: "center" });
+		row.classList.add("is-flash");
+		setTimeout(() => row.classList.remove("is-flash"), 1400);
+	});
+}
+
 function renderMain() {
 	updateDeriveButtons();
 	// 详情面板常驻 ev-overlay（modal）：不受 mainInner replaceChildren 影响，
@@ -1659,9 +1720,11 @@ function renderMain() {
 		return;
 	}
 	if (state.treeOverview) {
+		state.summaryZone = null;
 		renderTopicOverview();
 		return;
 	}
+	state.summaryZone = summaryZoneInfo();
 	const allQuestions = state.data?.questions ?? [];
 	// 主题视图：只渲染该树内的轮次（搜索、折叠、详情都随之限定）
 	const questions = state.treeId && state.treeKeys ? allQuestions.filter((q) => state.treeKeys.has(questionNodeKey(q))) : allQuestions;
@@ -1711,6 +1774,7 @@ function renderMain() {
 			const roundLabel = q.index < 0 ? "会话开始" : `第 ${q.index + 1} 轮`;
 			// 裁剪只改样式（删除线），轮次与条目仍可展开/点开看详情
 			const roundCropped = roundCroppedOf(q);
+			const summarized = state.perspective !== "model" && Boolean(state.summaryZone?.summarized.has(q.index));
 			const body = shown.length ? shown.map((ev) => renderEvent(ev, terms, eventCropped(ev, q))) : h("div", { class: "ev-empty" });
 			// 搜索激活时命中轮次强制展开（否则只显示轮次头看不到命中内容）；清空搜索恢复原折叠状态
 			const folded = matches ? false : state.folded.has(q.index);
@@ -1754,6 +1818,17 @@ function renderMain() {
 					...headerControls,
 					h("span", { class: "q-caret", text: folded ? "▸" : "▾", "aria-hidden": "true" }),
 					h("span", { class: "q-no", text: roundLabel, title: folded ? "点击展开本轮" : "点击收起本轮", role: "button", tabindex: 0 }),
+					summarized ? h(
+						"span",
+						{
+							class: "q-digest",
+							text: "已摘要",
+							role: "button",
+							tabindex: "0",
+							dataset: { summary: state.summaryZone.compId },
+							title: `这轮已被压缩，模型上下文看不到；点击跳到摘要（第 ${state.summaryZone.compQIndex + 1} 轮）`,
+						},
+					) : null,
 					h("span", { class: "q-time", text: fmtTime(q.ts) || "" }),
 					h("span", { class: "q-stats", text: qStats(q) }),
 			),
@@ -3764,6 +3839,26 @@ function openEventRow(row) {
 	}
 	openPanel(row.dataset.eid);
 }
+
+// 「已摘要」徽标：跳到压缩摘要行（捕获阶段，避免同时触发行展开）
+mainInner.addEventListener(
+	"click",
+	(e) => {
+		const badge = e.target instanceof Element ? e.target.closest(".q-digest") : null;
+		if (!badge) return;
+		e.preventDefault();
+		e.stopPropagation();
+		if (badge.dataset.summary) revealSummary(badge.dataset.summary);
+	},
+	true,
+);
+mainInner.addEventListener("keydown", (e) => {
+	if (e.key !== "Enter" && e.key !== " ") return;
+	const badge = e.target instanceof Element ? e.target.closest(".q-digest") : null;
+	if (!badge) return;
+	e.preventDefault();
+	if (badge.dataset.summary) revealSummary(badge.dataset.summary);
+});
 
 mainInner.addEventListener("click", (e) => {
 	// 行级控件先于轮次/行本身处理（否则点剪刀会被当成展开面板）
