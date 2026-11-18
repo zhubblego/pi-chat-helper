@@ -3456,7 +3456,7 @@ details summary {
 .tree-crumb {
 	position: sticky;
 	top: 0;
-	z-index: 20;
+	z-index: 2;
 	display: flex;
 	align-items: center;
 	gap: 10px;
@@ -3547,4 +3547,36 @@ details summary {
 	display: flex;
 	justify-content: flex-end;
 	gap: 8px;
+}
+
+/* 视图菜单：两级（通用/主题 → 全量/模型） */
+.perspective-sub {
+	position: relative;
+	display: block;
+}
+
+.perspective-sub > .menu-item {
+	width: 100%;
+}
+
+.perspective-parent {
+	justify-content: space-between;
+}
+
+.perspective-arrow {
+	margin-left: auto;
+	font-size: 10px;
+	opacity: 0.65;
+}
+
+.perspective-submenu {
+	position: absolute;
+	left: calc(100% + 6px);
+	top: -4px;
+	min-width: 132px;
+	z-index: 120;
+}
+
+.perspective-submenu[hidden] {
+	display: none;
 }

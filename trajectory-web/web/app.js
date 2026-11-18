@@ -294,6 +294,12 @@ const ICONS = {
 		["path", { d: "M2.6 6h6.8" }],
 		["path", { d: "M6 10.6V8M4.5 9.2 6 7.7l1.5 1.5" }],
 	],
+	tree: [
+		["circle", { cx: 2.4, cy: 6, r: 1.2 }],
+		["circle", { cx: 9.2, cy: 2.6, r: 1.1 }],
+		["circle", { cx: 9.2, cy: 9.4, r: 1.1 }],
+		["path", { d: "M3.6 6h1.9V2.6h2.6M5.5 6v3.4h2.6" }],
+	],
 	eye: [
 		["path", { d: "M1.4 6s1.8-3.2 4.6-3.2S10.6 6 10.6 6 8.8 9.2 6 9.2 1.4 6 1.4 6z" }],
 		["circle", { cx: 6, cy: 6, r: 1.5 }],
@@ -979,32 +985,75 @@ function setMenuOpen(open) {
 	el("filter-menu").querySelector('button[role^="menuitem"]')?.focus();
 }
 
-/** 视角菜单：视图（全量／模型）＋ 拆分出的主题树。 */
+/**
+ * 视图菜单：两级。
+ *   通用 ▸ 全量／模型     —— 所有轮次 + 视角
+ *   主题 ▸ 全量／模型     —— 主题总览/树内视图 + 视角
+ */
 function renderPerspectiveMenu() {
+	const inTopics = state.treeOverview || Boolean(state.treeId);
 	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "视图" })];
-	for (const opt of PERSPECTIVE_OPTIONS) {
-		const checked = !state.treeId && !state.treeOverview && state.perspective === opt.value;
-		nodes.push(
-			h(
-				"button",
-				{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(checked), dataset: { perspective: opt.value }, title: opt.title },
+	const submenu = (mode, label) => {
+		const wrap = h("div", { class: "menu-root perspective-sub" });
+		const parent = h(
+			"button",
+			{ class: "menu-item perspective-parent", type: "button", role: "menuitem", "aria-haspopup": "menu", "aria-expanded": "false", dataset: { mode } },
+			h("span", { class: "menu-item-label", text: label }),
+			h("span", { class: "perspective-arrow", "aria-hidden": "true", text: "▸" }),
+		);
+		const sub = h("div", { class: "menu perspective-submenu", role: "menu", hidden: true });
+		for (const opt of PERSPECTIVE_OPTIONS) {
+			const checked = (mode === "topics" ? inTopics : !inTopics) && state.perspective === opt.value;
+			sub.append(
+				h(
+					"button",
+					{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(checked), dataset: { mode, perspective: opt.value }, title: opt.title },
 					svgIcon(opt.value === "model" ? "eye" : "all", "menu-item-icon"),
 					h("span", { class: "menu-item-label", text: opt.label }),
-				checked ? svgIcon("check", "menu-check") : null,
-			),
-		);
-	}
-	const inTopics = state.treeOverview || Boolean(state.treeId);
-	nodes.push(
-		h(
-			"button",
-			{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(inTopics), dataset: { topics: "1" }, title: "按主题查看已拆分的轨迹" },
-			h("span", { class: "menu-item-label", text: "主题" }),
-			state.trees.length ? h("span", { class: "chat-context-more", text: String(state.trees.length) }) : null,
-			inTopics ? svgIcon("check", "menu-check") : null,
-		),
-	);
+					checked ? svgIcon("check", "menu-check") : null,
+				),
+			);
+		}
+		wrap.append(parent, sub);
+		return wrap;
+	};
+	const general = submenu("general", "通用");
+	const topics = submenu("topics", "主题");
+	general.querySelector(".perspective-parent").prepend(svgIcon("all", "menu-item-icon"));
+	topics.querySelector(".perspective-parent").prepend(svgIcon("tree", "menu-item-icon"));
+	nodes.push(general, topics);
 	el("perspective-menu").replaceChildren(...nodes);
+}
+
+/** 二级菜单展开/收起（hover 与点击都能用；同级只有一个展开）。 */
+function setPerspectiveSubOpen(wrapper, open) {
+	if (!wrapper) return;
+	for (const other of el("perspective-menu").querySelectorAll(".perspective-sub")) {
+		if (other === wrapper) continue;
+		other.querySelector(".perspective-submenu").hidden = true;
+		other.querySelector(".perspective-parent").setAttribute("aria-expanded", "false");
+	}
+	wrapper.querySelector(".perspective-submenu").hidden = !open;
+	wrapper.querySelector(".perspective-parent").setAttribute("aria-expanded", String(open));
+}
+
+/** 应用「通用/主题 + 全量/模型」组合。 */
+function applyViewMode(mode, value) {
+	if (PERSPECTIVE_OPTIONS.some((opt) => opt.value === value)) {
+		state.perspective = value;
+		queueGlobalPrefs({ perspective: value });
+	}
+	if (mode === "topics") {
+		openTopics();
+	} else {
+		state.treeOverview = false;
+		state.treeId = null;
+		state.treeKeys = null;
+		updatePerspectiveButton();
+		renderMain();
+		main.scrollTop = 0;
+	}
+	setPerspectiveMenuOpen(false);
 }
 
 function setPerspectiveMenuOpen(open) {
@@ -1039,21 +1088,6 @@ function updatePerspectiveButton() {
 	back.textContent = tree ? "← 主题" : "← 视图";
 	back.title = tree ? "回到主题总览" : "回到全部视图";
 	el("tree-crumb-title").textContent = tree ? tree.title : "主题";
-}
-
-function setPerspective(value) {
-	if (!PERSPECTIVE_OPTIONS.some((o) => o.value === value)) return;
-	if (state.perspective === value && !state.treeId && !state.treeOverview) return;
-	// 选「全量/模型」即退出主题相关视图（主题视图是额外视图，不是第三档视角）
-	state.treeOverview = false;
-	if (state.treeId) {
-		state.treeId = null;
-		state.treeKeys = null;
-	}
-	state.perspective = value;
-	queueGlobalPrefs({ perspective: value });
-	updatePerspectiveButton();
-	renderMain();
 }
 
 // ---------------------------------------------------------------- 主题树（拆分 + 视图）
@@ -3322,18 +3356,26 @@ el("perspective-btn").addEventListener("click", (e) => {
 
 el("perspective-menu").addEventListener("click", (e) => {
 	e.stopPropagation();
-	const topicsItem = e.target.closest("button[data-topics]");
-	if (topicsItem) {
-		openTopics();
-		setPerspectiveMenuOpen(false);
-		el("perspective-btn").focus();
+	const parent = e.target.closest(".perspective-parent");
+	if (parent) {
+		const wrap = parent.closest(".perspective-sub");
+		const open = parent.getAttribute("aria-expanded") !== "true";
+		setPerspectiveSubOpen(wrap, open);
 		return;
 	}
-	const item = e.target.closest("button[data-perspective]");
+	const item = e.target.closest("button[data-mode][data-perspective]");
 	if (!item) return;
-	setPerspective(item.dataset.perspective);
-	setPerspectiveMenuOpen(false);
+	applyViewMode(item.dataset.mode, item.dataset.perspective);
 	el("perspective-btn").focus();
+});
+
+// 二级菜单：悬停展开，移出收起（点击也能展开，见上面的 click 处理）
+el("perspective-menu").addEventListener("mouseover", (e) => {
+	const wrap = e.target instanceof Element ? e.target.closest(".perspective-sub") : null;
+	if (wrap) setPerspectiveSubOpen(wrap, true);
+});
+el("perspective-menu").addEventListener("mouseleave", () => {
+	for (const wrap of el("perspective-menu").querySelectorAll(".perspective-sub")) setPerspectiveSubOpen(wrap, false);
 });
 
 // 覆盖确认弹窗：放弃 / 覆盖 / Esc=放弃 / 点遮罩=放弃
@@ -3362,7 +3404,7 @@ el("split-btn").addEventListener("click", () => {
 
 // 视角菜单键盘导航：上下循环 / Escape 关闭回按钮
 el("perspective-menu").addEventListener("keydown", (e) => {
-	const items = [...el("perspective-menu").querySelectorAll('button[role^="menuitem"]')];
+	const items = [...el("perspective-menu").querySelectorAll('button[role^="menuitem"]')].filter((button) => button.offsetParent !== null);
 	if (items.length === 0) return;
 	const index = items.indexOf(document.activeElement);
 	if (e.key === "ArrowDown" || e.key === "ArrowUp") {

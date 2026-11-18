@@ -806,14 +806,19 @@ const check = (label, cond, extra = "") => {
 			!appSource.includes("splitConfirmUntil") &&
 			appSource.includes("state.treeKeys.has(questionNodeKey(q))") &&
 			appSource.includes('menu.style.position = "fixed"') &&
-			appSource.includes("if (state.treeId) {") &&
+			appSource.includes("state.treeOverview = false") &&
 			!appSource.includes("全部轮次") &&
 			indexSource.includes('M6 1.5l.5 1.05') &&
 			appSource.includes("function enterTree(") &&
 			appSource.includes("function openTopics(") &&
 			appSource.includes("treeOverview") &&
 			appSource.includes("renderTopicOverview") &&
-			appSource.includes("dataset: { topics: \"1\" }") &&
+			appSource.includes("function applyViewMode(") &&
+			appSource.includes("perspective-submenu") &&
+			appSource.includes("perspective-parent") &&
+			appSource.includes("tree: [") &&
+			styleSource.includes(".tree-crumb {") &&
+			/z-index:\s*2;[\s\S]{0,200}?tree-crumb|tree-crumb[\s\S]{0,200}?z-index:\s*2/.test(styleSource) &&
 			appSource.includes("tree-card") &&
 			styleSource.includes(".tree-grid") &&
 			!appSource.includes("pi-subagents"),
