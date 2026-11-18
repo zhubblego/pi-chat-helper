@@ -16,6 +16,7 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"translate",
 	"perspective",
 	"foldAllRounds",
+	"roundOrder",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",
@@ -34,6 +35,7 @@ export const LEGACY_GLOBAL_KEYS = Object.freeze({
 
 export const THEME_VALUES = Object.freeze(["system", "light", "dark"]);
 export const PERSPECTIVE_PREF_VALUES = Object.freeze(["all", "model"]);
+export const ROUND_ORDER_VALUES = Object.freeze(["asc", "desc"]);
 
 function isPlainObject(value) {
 	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -75,6 +77,7 @@ export function normalizeGlobalPrefs(value) {
 	if (THEME_VALUES.includes(value.theme)) out.theme = value.theme;
 	if (PERSPECTIVE_PREF_VALUES.includes(value.perspective)) out.perspective = value.perspective;
 	if (typeof value.foldAllRounds === "boolean") out.foldAllRounds = value.foldAllRounds;
+	if (ROUND_ORDER_VALUES.includes(value.roundOrder)) out.roundOrder = value.roundOrder;
 	if (isPlainObject(value.translate)) out.translate = { ...value.translate };
 	if (typeof value.chatOpen === "boolean") out.chatOpen = value.chatOpen;
 	for (const key of ["chatWidth", "composerHeight"]) {

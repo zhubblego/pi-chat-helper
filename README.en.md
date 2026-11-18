@@ -33,7 +33,7 @@ Replay the full trajectory segmented by question: chain of thought, tool calls p
 Also:
 
 - Full-text search: hit highlighting, turns without hits auto-collapse
-- Round ordering: a button left of the filter switches oldest-first / newest-first (the "session start" block never takes part and always stays on top)
+- Round ordering: a button left of the filter switches oldest-first / newest-first (the "session start" block never takes part and always stays on top); the choice is a global preference and survives session switches and reloads
 - Round folding: the "Rounds" button collapses/expands all; the collapsed-all state is remembered across session switches and page reloads
 - Multiple agent sources: native pi parsing + Codex trajectory translation; Codex derived sessions jump on click, one click back to the parent
 - Paragraph-by-paragraph translation (Microsoft / Google, no key), bilingual or translation-only; one-click copy

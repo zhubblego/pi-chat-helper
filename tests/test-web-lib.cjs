@@ -819,6 +819,8 @@ const check = (label, cond, extra = "") => {
 			knowledgeCss.includes(".kb-confirm-panel") &&
 			!knowledgeSource.includes("kb-detail-actions") &&
 			!knowledgeSource.includes("wise-") &&
+			prefsSource.includes('"roundOrder"') &&
+			appSource.includes("queueGlobalPrefs({ roundOrder: value })"),
 			!knowledgeCss.includes(".kb-side {") &&
 			!knowledgeCss.includes(".kb-detail {"),
 	);

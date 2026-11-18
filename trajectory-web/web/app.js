@@ -76,7 +76,7 @@ const state = {
 	filters: presetFilters("all"),
 	perspective: "all",
 	perspectiveOpen: false,
-	// 轮次排序（仅本轮页面内生效）：asc = 从旧到新（默认）/ desc = 从新到旧；「会话开始」不参与排序
+	// 轮次排序：asc = 从旧到新（默认）/ desc = 从新到旧；「会话开始」不参与排序。真源是全局偏好 roundOrder
 	roundOrder: "asc",
 	sortOpen: false,
 	searchIndex: new TrajectorySearchIndex(),
@@ -156,6 +156,8 @@ let globalPrefs = {
 	translate: { service: "bing", to: "zh-CN", mode: "bilingual" },
 	// 「全部收起」习惯：全局偏好，切会话/刷新后仍按收起渲染
 	foldAllRounds: false,
+	// 轮次排序习惯：全局偏好，切会话/刷新后保持
+	roundOrder: "asc",
 	chatOpen: false,
 	chatWidth: 0,
 	composerHeight: 0,
@@ -356,6 +358,10 @@ function applyGlobalPrefs(global) {
 	if (normalized.theme) themePref = normalized.theme;
 	if (normalized.perspective) state.perspective = normalized.perspective;
 	if (typeof normalized.foldAllRounds === "boolean") globalPrefs.foldAllRounds = normalized.foldAllRounds;
+	if (normalized.roundOrder) {
+		state.roundOrder = normalized.roundOrder;
+		updateSortButton();
+	}
 	if (typeof normalized.chatOpen === "boolean") globalPrefs.chatOpen = normalized.chatOpen;
 	if (normalized.chatWidth !== undefined) globalPrefs.chatWidth = normalized.chatWidth;
 	if (normalized.composerHeight !== undefined) globalPrefs.composerHeight = normalized.composerHeight;
@@ -1052,6 +1058,8 @@ function setRoundOrder(value) {
 	if (!ROUND_ORDER_OPTIONS.some((o) => o.value === value) || state.roundOrder === value) return;
 	state.roundOrder = value;
 	updateSortButton();
+	// 排序是使用习惯：写进全局偏好，切会话/刷新后保持
+	queueGlobalPrefs({ roundOrder: value });
 	renderMain();
 }
 

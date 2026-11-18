@@ -29,6 +29,7 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"translate",
 	"perspective",
 	"foldAllRounds",
+	"roundOrder",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",
