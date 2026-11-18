@@ -3530,3 +3530,21 @@ details summary {
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
 }
+
+/* 拆分完成 → 覆盖确认（复用设置对话框样式，窄一些） */
+.tree-confirm {
+	width: min(420px, 92vw);
+}
+
+.tree-confirm-text {
+	margin: 0 0 16px;
+	color: var(--dsw-alias-label-secondary);
+	font: var(--dsw-font-xs-13);
+	line-height: 1.6;
+}
+
+.tree-confirm-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}

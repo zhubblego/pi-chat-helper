@@ -85,7 +85,7 @@ const state = {
 	trees: [],
 	treesAt: 0,
 	splitJob: null,
-	splitConfirmUntil: 0,
+	pendingSplit: null,
 	sortOpen: false,
 	searchIndex: new TrajectorySearchIndex(),
 	query: "",
@@ -1133,6 +1133,50 @@ function stopSplitPolling() {
 	if (state.splitJob?.timer) clearInterval(state.splitJob.timer);
 }
 
+/** 覆盖确认弹窗：新结果已在服务端就绪（ready），确认才落库。 */
+function openTreeConfirm(info) {
+	state.pendingSplit = info;
+	el("tree-confirm-text").textContent = `已拆出 ${info.trees} 棵新主题，是否覆盖当前 ${info.existing || "已有"} 棵？放弃则保留原结果。`;
+	el("tree-confirm").hidden = false;
+	el("tree-confirm-ok").focus();
+}
+
+/** 关闭覆盖弹窗；discard=true 时通知服务端丢弃 ready 结果。 */
+function closeTreeConfirm(discard = false) {
+	const info = state.pendingSplit;
+	state.pendingSplit = null;
+	el("tree-confirm").hidden = true;
+	if (discard && info?.jobId) {
+		void fetch("/api/trees/cancel", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ jobId: info.jobId }),
+		}).catch(() => {});
+	}
+}
+
+/** 确认覆盖：落库 → 刷新主题列表。 */
+async function commitTreeSplit() {
+	const info = state.pendingSplit;
+	if (!info?.jobId) return;
+	state.pendingSplit = null;
+	el("tree-confirm").hidden = true;
+	try {
+		const res = await fetch("/api/trees/commit", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ jobId: info.jobId }),
+		});
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		await loadTrees(true);
+		if (state.treeOverview) renderMain();
+		setSync(`已覆盖为 ${data.trees ?? info.trees} 棵主题树`, "ok");
+	} catch (err) {
+		setSync(`覆盖失败：${err.message}`, "err");
+	}
+}
+
 /** 取消拆分：只丢弃本次中间态，不动已有树与视图。 */
 async function cancelSplit() {
 	const job = state.splitJob;
@@ -1162,16 +1206,8 @@ async function cancelSplit() {
 async function startSplit() {
 	if (!state.selectedId) return;
 	await loadTrees();
-	// 已有主题：两步确认（4 秒内再点一次），避免误覆盖
-	if (state.trees.length && Date.now() > state.splitConfirmUntil) {
-		state.splitConfirmUntil = Date.now() + 4000;
-		setSplitButton("确认拆分？");
-		setTimeout(() => {
-			if (!state.splitJob && el("split-label").textContent === "确认拆分？") setSplitButton("拆分");
-		}, 4000);
-		return;
-	}
-	state.splitConfirmUntil = 0;
+	// 已有主题时不再预先确认：先算完，再弹窗问「是否覆盖」
+	if (state.pendingSplit) closeTreeConfirm(true);
 	stopSplitPolling();
 	setSplitButton("拆分中", { busy: true });
 	try {
@@ -1200,6 +1236,12 @@ async function pollSplit(job) {
 		if (data.status === "running") return;
 		stopSplitPolling();
 		state.splitJob = null;
+		if (data.status === "ready") {
+			// 已有主题：先算完不落库，弹窗确认覆盖
+			setSplitButton("拆分");
+			openTreeConfirm({ jobId: job.id, trees: data.trees ?? 0, existing: data.existing ?? 0 });
+			return;
+		}
 		if (data.status === "done") {
 			await loadTrees(true);
 			setSplitButton("拆分");
@@ -3294,6 +3336,13 @@ el("perspective-menu").addEventListener("click", (e) => {
 	el("perspective-btn").focus();
 });
 
+// 覆盖确认弹窗：放弃 / 覆盖 / Esc=放弃 / 点遮罩=放弃
+el("tree-confirm-cancel").addEventListener("click", () => closeTreeConfirm(true));
+el("tree-confirm-ok").addEventListener("click", () => void commitTreeSplit());
+el("tree-confirm").addEventListener("pointerdown", (event) => {
+	if (event.target === el("tree-confirm")) closeTreeConfirm(true);
+});
+
 // 主题面包屑：树内 → 主题总览；总览 → 全部视图
 el("tree-back").addEventListener("click", () => {
 	if (state.treeId) openTopics();
@@ -3637,6 +3686,7 @@ function selectSession(id, from = null) {
 	state.treeKeys = null;
 	state.treeOverview = false;
 	if (state.splitJob) void cancelSplit();
+	if (state.pendingSplit) closeTreeConfirm(true);
 	state.toolNames = [];
 	state.deriveTargets = new Map();
 	state.deriveNames = new Map();
@@ -4066,6 +4116,11 @@ el("back-main").addEventListener("click", () => {
 // 遮罩点击不关闭：详情弹窗仅由关闭按钮（dv-close）或行被过滤/折叠时自动收起
 document.addEventListener("keydown", (e) => {
 	if (e.key === "Escape") {
+		// 覆盖确认弹窗（拆分完成）优先
+		if (!el("tree-confirm").hidden) {
+			closeTreeConfirm(true);
+			return;
+		}
 		// 顶栏设置对话框最优先关闭
 		if (!el("settings-overlay").hidden) {
 			if (!el("settings-tree-model-menu").hidden) {

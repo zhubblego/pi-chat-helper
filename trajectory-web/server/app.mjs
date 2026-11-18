@@ -49,7 +49,8 @@ function treeJobSnapshot(job) {
 		stage: job.stage,
 		processed: job.processed,
 		total: job.total,
-		trees: job.status === "done" ? job.result?.trees ?? 0 : null,
+		trees: job.status === "done" ? job.result?.trees ?? 0 : job.status === "ready" ? job.split?.trees?.length ?? 0 : null,
+		existing: job.existing ?? 0,
 		model: job.model,
 		error: job.error ?? null,
 	};
@@ -683,7 +684,7 @@ export function createTrajectoryServer(options) {
 			const pathname = url.pathname;
 			const isChatPrefix = pathname.startsWith("/api/chat/");
 			const isKnowledgeWrite = pathname === "/api/knowledge/collection" || pathname === "/api/knowledge/note";
-			const isTreeWrite = pathname === "/api/trees/split" || pathname === "/api/trees/cancel";
+			const isTreeWrite = pathname === "/api/trees/split" || pathname === "/api/trees/cancel" || pathname === "/api/trees/commit";
 			const gate = requestGate(
 				req,
 				isChatPrefix,
@@ -758,6 +759,16 @@ export function createTrajectoryServer(options) {
 				return;
 			}
 			if (pathname === "/api/trees/split") {
+				// GET ?job=… 查任务进度（running / ready / done / cancelled / error）
+				if (req.method === "GET" || req.method === "HEAD") {
+					const job = treeJobs.get(String(url.searchParams.get("job") ?? ""));
+					if (!job) {
+						sendJson(res, 404, { error: "任务不存在" });
+						return;
+					}
+					sendJson(res, 200, treeJobSnapshot(job));
+					return;
+				}
 				if (req.method !== "POST") {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
@@ -792,6 +803,12 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 				pruneTreeJobs();
+				let existing = 0;
+				try {
+					existing = stateDb.getTopicTrees(srcCheck.id, sessionId).trees.length;
+				} catch {
+					existing = 0;
+				}
 				const job = {
 					id: `treejob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
 					status: "running",
@@ -801,6 +818,11 @@ export function createTrajectoryServer(options) {
 					model: "rules",
 					controller: new AbortController(),
 					result: null,
+					split: null,
+					existing,
+					pending: existing > 0,
+					source: srcCheck.id,
+					sessionId,
 					error: null,
 					finishedAt: 0,
 				};
@@ -825,11 +847,19 @@ export function createTrajectoryServer(options) {
 							await new Promise((resolveDelay) => setTimeout(resolveDelay, 80));
 							if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
 						}
+						job.split = split;
+						if (job.pending) {
+							// 已有主题：先只算不写，等用户确认「覆盖」再落库
+							job.status = "ready";
+							job.stage = "ready";
+							return;
+						}
 						job.stage = "persist";
 						const result = stateDb.replaceTopicTrees(srcCheck.id, sessionId, { version: split.version, trees: split.trees, model: "rules" });
 						job.result = result;
 						job.status = "done";
 						job.stage = "done";
+						job.split = null;
 					} catch (err) {
 						if (err?.cancelled || job.controller.signal.aborted) {
 							job.status = "cancelled";
@@ -845,6 +875,45 @@ export function createTrajectoryServer(options) {
 					}
 				})();
 				sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
+				return;
+			}
+			if (pathname === "/api/trees/commit") {
+				// 确认覆盖：把 ready 任务的结果在一个事务里落库
+				if (req.method !== "POST") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				const job = treeJobs.get(String(body?.jobId ?? ""));
+				if (!job) {
+					sendJson(res, 404, { error: "任务不存在" });
+					return;
+				}
+				if (job.status !== "ready" || !job.split || !job.source || !job.sessionId) {
+					sendJson(res, 409, { error: `任务状态不是 ready：${job.status}` });
+					return;
+				}
+				try {
+					const result = stateDb.replaceTopicTrees(job.source, job.sessionId, { version: job.split.version, trees: job.split.trees, model: "rules" });
+					job.result = result;
+					job.status = "done";
+					job.stage = "done";
+					job.split = null;
+					job.finishedAt = Date.now();
+					sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
+				} catch (err) {
+					sendJson(res, 500, { error: err.message });
+				}
 				return;
 			}
 			if (pathname === "/api/trees/cancel") {
@@ -865,10 +934,11 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 				job.controller.abort();
-				if (job.status === "running") {
+				if (job.status === "running" || job.status === "ready") {
 					job.status = "cancelled";
 					job.stage = "cancelled";
 					job.result = null;
+					job.split = null;
 					job.finishedAt = Date.now();
 				}
 				sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });

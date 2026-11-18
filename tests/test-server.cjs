@@ -679,6 +679,12 @@ async function stopServer(child) {
 			body: JSON.stringify({ jobId: "nope" }),
 		});
 		check("trees：取消不存在的任务 404", cancelMissing.status === 404, String(cancelMissing.status));
+		const commitMissing = await fetch(`${prefsServer2.url}api/trees/commit`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ jobId: "nope" }),
+		});
+		check("trees：确认覆盖不存在的任务 404", commitMissing.status === 404, String(commitMissing.status));
 		const prefsTreeModel = await fetch(`${prefsServer2.url}api/prefs`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },

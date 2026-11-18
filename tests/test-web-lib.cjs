@@ -797,10 +797,13 @@ const check = (label, cond, extra = "") => {
 			indexSource.includes('<span id="perspective-label">视图</span>') &&
 			appSource.includes("async function startSplit()") &&
 			appSource.includes("async function cancelSplit()") &&
-			appSource.includes("state.treeConfirmUntil") === false &&
-			appSource.includes("splitConfirmUntil") &&
 			appSource.includes("/api/trees/split") &&
 			appSource.includes("/api/trees/cancel") &&
+			appSource.includes("/api/trees/commit") &&
+			indexSource.includes('id="tree-confirm"') &&
+			appSource.includes("function openTreeConfirm(") &&
+			appSource.includes("closeTreeConfirm(true)") &&
+			!appSource.includes("splitConfirmUntil") &&
 			appSource.includes("state.treeKeys.has(questionNodeKey(q))") &&
 			appSource.includes('menu.style.position = "fixed"') &&
 			appSource.includes("if (state.treeId) {") &&
