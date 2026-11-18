@@ -1037,9 +1037,12 @@ function setPerspectiveSubOpen(wrapper, open) {
 	wrapper.querySelector(".perspective-parent").setAttribute("aria-expanded", String(open));
 }
 
-/** 应用「通用/主题 + 全量/模型」组合。 */
+/**
+ * 一级菜单点击：立即切换视图（通用 = 所有轮次，主题 = 主题总览）。
+ * value 省略时保持当前视角。
+ */
 function applyViewMode(mode, value) {
-	if (PERSPECTIVE_OPTIONS.some((opt) => opt.value === value)) {
+	if (value && PERSPECTIVE_OPTIONS.some((opt) => opt.value === value)) {
 		state.perspective = value;
 		queueGlobalPrefs({ perspective: value });
 	}
@@ -1053,7 +1056,11 @@ function applyViewMode(mode, value) {
 		renderMain();
 		main.scrollTop = 0;
 	}
-	setPerspectiveMenuOpen(false);
+}
+
+/** 当前一级视图（供二级菜单只改视角、不切层级）。 */
+function currentViewMode() {
+	return state.treeOverview || state.treeId ? "topics" : "general";
 }
 
 function setPerspectiveMenuOpen(open) {
@@ -3358,14 +3365,17 @@ el("perspective-menu").addEventListener("click", (e) => {
 	e.stopPropagation();
 	const parent = e.target.closest(".perspective-parent");
 	if (parent) {
+		// 一级：点谁就切到谁的视图（通用 / 主题），菜单保持打开，方便接着选视角
 		const wrap = parent.closest(".perspective-sub");
-		const open = parent.getAttribute("aria-expanded") !== "true";
-		setPerspectiveSubOpen(wrap, open);
+		applyViewMode(parent.dataset.mode);
+		setPerspectiveSubOpen(wrap, true);
 		return;
 	}
 	const item = e.target.closest("button[data-mode][data-perspective]");
 	if (!item) return;
-	applyViewMode(item.dataset.mode, item.dataset.perspective);
+	// 二级：只在一级视图上换视角，不改变层级
+	applyViewMode(currentViewMode(), item.dataset.perspective);
+	setPerspectiveMenuOpen(false);
 	el("perspective-btn").focus();
 });
 
