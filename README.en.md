@@ -65,8 +65,8 @@ Ask pi directly in the browser about any trajectory session — answers come fro
 Split one long session into multiple topic trees, one window per tree; open a tree to see only its rounds.
 
 - Toolbar “Split” (right of Distill): rule-based split (token sets + tool families + continuation words); nodes are user prompts with chain/branch edges; overwriting asks for a second click, and clicking again while running cancels (intermediate state stays in memory only)
-- “View” menu (formerly “Full”): all rounds / full / model plus the topic list; selecting a topic enters the tree-scoped trajectory view (search, folding and details are limited to that tree), breadcrumb returns
-- Topbar settings (right of the chat button) → “Split model”: pick an arbitration model with the same model menu (default “rules only”), persisted in SQLite
+- “View” menu (formerly “Full”): full / model plus the topic list; selecting a topic enters the tree-scoped trajectory view (search, folding and details are limited to that tree); choosing full/model or the breadcrumb returns
+- Topbar settings (gear, right of the chat button) → “Split model”: pick an arbitration model with the same model menu (default “rules only”), persisted in SQLite
 
 ### Knowledge base · knowledge
 
