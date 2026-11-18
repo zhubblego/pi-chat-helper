@@ -1579,7 +1579,7 @@ function renderEvent(ev, terms = [], cropped = false) {
 			h(
 				"div",
 				{ class: "summary-zone" },
-				h("span", { class: "summary-zone-text", text: `上方 ${state.summaryZone.count} 轮已摘要${detail ? ` · ${detail}` : ""}` }),
+				h("span", { class: "summary-zone-text", text: `上方 ${state.summaryZone.count} 轮已压缩${detail ? ` · ${detail}` : ""}` }),
 			),
 		);
 	}
@@ -1692,7 +1692,7 @@ function summaryZoneInfo() {
 	return { compId: compaction.id, compQIndex: compactionQ.index, summarized, count: summarized.size, zone: compaction.compaction?.zone ?? {} };
 }
 
-/** 点「已摘要」→ 展开对应轮次并闪一下压缩摘要行。 */
+/** 点「已压缩」→ 展开对应轮次并闪一下压缩摘要行。 */
 function revealSummary(compId) {
 	const event = findEvent(compId);
 	if (!event) return;
@@ -1822,7 +1822,7 @@ function renderMain() {
 						"span",
 						{
 							class: "q-digest",
-							text: "已摘要",
+							text: "已压缩",
 							role: "button",
 							tabindex: "0",
 							dataset: { summary: state.summaryZone.compId },
@@ -3840,7 +3840,7 @@ function openEventRow(row) {
 	openPanel(row.dataset.eid);
 }
 
-// 「已摘要」徽标：跳到压缩摘要行（捕获阶段，避免同时触发行展开）
+// 「已压缩」徽标：跳到压缩摘要行（捕获阶段，避免同时触发行展开）
 mainInner.addEventListener(
 	"click",
 	(e) => {

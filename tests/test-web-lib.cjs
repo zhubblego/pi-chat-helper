@@ -905,10 +905,12 @@ const check = (label, cond, extra = "") => {
 	check("弹窗可拖动：头部空白按住拖动 + 中心不出视口 + 位置尺寸永久保留（无复位）", appSource.includes('closest(".ev-panel-head")') && appSource.includes("function applyPanelOffset") && !appSource.includes("resetPanelOffset") && appSource.includes("innerWidth / 2 - 40") && styleSource.includes("cursor: move") && indexSource.includes("ev-panel-grip"));
 	check("轮次头不重复展示提问正文（首行 user 事件已含，q-sum 已删）", !appSource.includes("q-sum") && !styleSource.includes(".q-sum"));
 	check(
-		"压缩摘要可视化：轮次头「已摘要」徽标 + 压缩行区间分隔条（全量视图）",
+		"压缩摘要可视化：轮次头「已压缩」徽标 + 压缩行区间分隔条（全量视图）",
 		appSource.includes("function summaryZoneInfo()") &&
 			appSource.includes("function revealSummary(") &&
 			appSource.includes('class: "q-digest"') &&
+			appSource.includes('text: "已压缩"') &&
+			appSource.includes("轮已压缩") &&
 			appSource.includes('class: "summary-zone"') &&
 			appSource.includes("state.perspective !== \"model\"") &&
 			styleSource.includes(".q-digest") &&
