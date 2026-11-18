@@ -3427,3 +3427,48 @@ details summary {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* ---------------------------------------------------------------- 主题树 */
+
+/* 拆分中：按钮高亮 + 脉冲，点击即取消 */
+#split-btn.is-busy {
+	color: var(--dsw-alias-state-business-primary);
+	border-color: var(--dsw-alias-state-business-primary);
+}
+
+#split-btn.is-busy #split-label::after {
+	content: "";
+	display: inline-block;
+	width: 4px;
+	height: 4px;
+	margin-left: 4px;
+	border-radius: 50%;
+	background: currentColor;
+	animation: split-pulse 1s ease-in-out infinite;
+}
+
+@keyframes split-pulse {
+	0%, 100% { opacity: 0.2; }
+	50% { opacity: 1; }
+}
+
+/* 主题视图面包屑（main 顶部） */
+.tree-crumb {
+	position: sticky;
+	top: 0;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 12px;
+	border-bottom: 1px solid var(--dsw-alias-border-l1);
+	background: var(--dsw-alias-bg-base);
+}
+
+.tree-crumb-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dsw-alias-label-secondary);
+	font: var(--dsw-font-xxs-12);
+}

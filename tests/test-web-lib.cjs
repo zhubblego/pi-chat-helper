@@ -791,6 +791,22 @@ const check = (label, cond, extra = "") => {
 			styleSourceCompat.includes(".activity-slot"),
 	);
 	check(
+		"主题树：拆分按钮/视图菜单/树内过滤/取消清理",
+		indexSource.includes('id="split-btn"') &&
+			indexSource.includes('id="tree-crumb"') &&
+			indexSource.includes('<span id="perspective-label">视图</span>') &&
+			appSource.includes("async function startSplit()") &&
+			appSource.includes("async function cancelSplit()") &&
+			appSource.includes("state.treeConfirmUntil") === false &&
+			appSource.includes("splitConfirmUntil") &&
+			appSource.includes("/api/trees/split") &&
+			appSource.includes("/api/trees/cancel") &&
+			appSource.includes("state.treeKeys.has(questionNodeKey(q))") &&
+			appSource.includes("function enterTree(") &&
+			!appSource.includes("pi-subagents"),
+	);
+
+	check(
 		"知识页：两列（左列目录＋主列笔记）＋页内详情面板（复刻轨迹详情），笔记存内容副本",
 		indexSource.includes('id="knowledge-side-root"') &&
 			indexSource.includes('id="knowledge-root"') &&

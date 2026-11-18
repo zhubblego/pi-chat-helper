@@ -120,6 +120,34 @@ CREATE TABLE IF NOT EXISTS knowledge_note (
 );
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_note_collection ON knowledge_note(collection_id);
+
+CREATE TABLE IF NOT EXISTS conv_tree (
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	tree_id TEXT NOT NULL,
+	title TEXT NOT NULL,
+	order_index INTEGER NOT NULL,
+	root_key TEXT NOT NULL,
+	algo_version TEXT NOT NULL,
+	model TEXT NOT NULL DEFAULT 'rules',
+	created_at TEXT NOT NULL,
+	PRIMARY KEY (source, session_id, tree_id)
+);
+
+CREATE TABLE IF NOT EXISTS conv_tree_node (
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	tree_id TEXT NOT NULL,
+	node_key TEXT NOT NULL,
+	parent_key TEXT,
+	q_index INTEGER NOT NULL,
+	kind TEXT NOT NULL,
+	label TEXT NOT NULL DEFAULT '',
+	score REAL NOT NULL DEFAULT 0,
+	PRIMARY KEY (source, session_id, tree_id, node_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_conv_tree_node_tree ON conv_tree_node(source, session_id, tree_id);
 `;
 
 function isPlainObject(value) {
@@ -862,6 +890,73 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	}
 
 
+	// ---------------------------------------------------------------- 主题树（按轮次聚类，插件侧视图；不动 pi session）
+
+	/** 覆盖写入某会话的主题树（一个事务：旧结果整体替换，失败不留半成品）。 */
+	function replaceTopicTrees(source, sessionId, payload) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		const trees = Array.isArray(payload?.trees) ? payload.trees : [];
+		const timestamp = currentIso(now);
+		const algoVersion = String(payload?.version ?? "rules-v1").slice(0, 40);
+		const model = String(payload?.model ?? "rules").slice(0, 120);
+		return transaction(() => {
+			db.prepare("DELETE FROM conv_tree_node WHERE source = ? AND session_id = ?").run(src, sid);
+			db.prepare("DELETE FROM conv_tree WHERE source = ? AND session_id = ?").run(src, sid);
+			const insertTree = db.prepare(
+				"INSERT INTO conv_tree (source, session_id, tree_id, title, order_index, root_key, algo_version, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			);
+			const insertNode = db.prepare(
+				"INSERT INTO conv_tree_node (source, session_id, tree_id, node_key, parent_key, q_index, kind, label, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			);
+			trees.forEach((tree, index) => {
+				const treeId = String(tree?.id ?? `tree-${index + 1}`);
+				insertTree.run(src, sid, treeId, String(tree?.title ?? "").slice(0, 120), index, String(tree?.rootKey ?? ""), algoVersion, model, timestamp);
+				for (const node of Array.isArray(tree?.nodes) ? tree.nodes : []) {
+					insertNode.run(
+						src,
+						sid,
+						treeId,
+						String(node?.key ?? ""),
+						node?.parent ? String(node.parent) : null,
+						Number.isFinite(node?.qIndex) ? node.qIndex : -1,
+						String(node?.kind ?? "chain"),
+						String(node?.label ?? "").slice(0, 200),
+						Number(node?.score) || 0,
+					);
+				}
+			});
+			return { trees: trees.length, nodes: trees.reduce((sum, tree) => sum + (tree?.nodes?.length ?? 0), 0) };
+		});
+	}
+
+	function getTopicTrees(source, sessionId) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		const treeRows = db
+			.prepare("SELECT tree_id AS id, title, order_index AS orderIndex, root_key AS rootKey, algo_version AS version, model, created_at AS createdAt FROM conv_tree WHERE source = ? AND session_id = ? ORDER BY order_index ASC")
+			.all(src, sid);
+		if (!treeRows.length) return { trees: [], version: null, model: null, updatedAt: null };
+		const nodeRows = db
+			.prepare("SELECT tree_id AS treeId, node_key AS key, parent_key AS parent, q_index AS qIndex, kind, label, score FROM conv_tree_node WHERE source = ? AND session_id = ? ORDER BY q_index ASC")
+			.all(src, sid);
+		const byTree = new Map();
+		for (const row of nodeRows) {
+			if (!byTree.has(row.treeId)) byTree.set(row.treeId, []);
+			byTree.get(row.treeId).push({ key: row.key, parent: row.parent ?? null, qIndex: row.qIndex, kind: row.kind, label: row.label, score: row.score });
+		}
+		const trees = treeRows.map((row) => ({
+			id: row.id,
+			title: row.title,
+			rootKey: row.rootKey,
+			orderIndex: row.orderIndex,
+			nodes: byTree.get(row.id) ?? [],
+		}));
+		return { trees, version: treeRows[0].version, model: treeRows[0].model, updatedAt: treeRows[0].createdAt };
+	}
+
 	// ---------------------------------------------------------------- 知识库（笔记＝轨迹内容的完整副本，存 SQLite；目录为一级）
 
 	const INBOX_ID = "inbox";
@@ -1056,6 +1151,8 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		promoteContext,
 		listKnowledge,
 		getKnowledgeNote,
+		replaceTopicTrees,
+		getTopicTrees,
 		createKnowledgeCollection,
 		renameKnowledgeCollection,
 		deleteKnowledgeCollection,

@@ -282,6 +282,25 @@ function writeLines(file, lines) {
 		check("知识库：缺字段/空正文/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.addKnowledgeNote({ source: "pi", sessionId: "s", eventId: "e", kind: "answer" })) && throws(() => state.createKnowledgeCollection("  ")));
 	}
 
+	// ---- 主题树：覆盖写入 / 读回 / 节点与分支 ----
+	{
+		const first = state.replaceTopicTrees("pi", "tree-session", {
+			version: "rules-v1",
+			trees: [
+				{ id: "tree-1", title: "登录重试", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "登录重试", score: 0 }, { key: "u1:user", qIndex: 1, kind: "chain", parent: "u0:user", label: "重试仍失败", score: 0.5 }] },
+				{ id: "tree-2", title: "图表性能", rootKey: "u2:user", nodes: [{ key: "u2:user", qIndex: 2, kind: "root", label: "图表性能", score: 0 }] },
+			],
+		});
+		check("主题树：写入两棵树三个节点", first.trees === 2 && first.nodes === 3, JSON.stringify(first));
+		const read = state.getTopicTrees("pi", "tree-session");
+		check("主题树：读回标题与版本", read.trees.length === 2 && read.version === "rules-v1" && read.trees[0].title === "登录重试");
+		check("主题树：链式节点保留父键", read.trees[0].nodes[1].parent === "u0:user" && read.trees[0].nodes[1].kind === "chain");
+		const second = state.replaceTopicTrees("pi", "tree-session", { version: "rules-v2", trees: [{ id: "tree-1", title: "合并后", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "合并后", score: 0 }] }] });
+		const after = state.getTopicTrees("pi", "tree-session");
+		check("主题树：重新拆分覆盖旧结果", second.trees === 1 && after.trees.length === 1 && after.version === "rules-v2" && after.trees[0].nodes.length === 1);
+		check("主题树：无结果返回空", state.getTopicTrees("pi", "no-such-session").trees.length === 0);
+	}
+
 	state.close();
 	check("close：重复调用安全", (() => {
 		state.close();

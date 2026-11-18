@@ -664,6 +664,21 @@ async function stopServer(child) {
 		});
 		const prefsAfterRestart = await (await fetch(`${prefsServer2.url}api/prefs`)).json();
 		check("prefs：重启后仍为 dark/revision 1", prefsAfterRestart.revision === 1 && prefsAfterRestart.global?.theme === "dark", JSON.stringify(prefsAfterRestart));
+		// 主题树：GET 空 → 拆分不存在的会话 404 → 取消不存在的任务 404（同时验证 POST 未被 405 拦截）
+		const treesEmpty = await (await fetch(`${prefsServer2.url}api/trees?source=pi&session=nope`)).json();
+		check("trees：GET 无结果为空列表", Array.isArray(treesEmpty.trees) && treesEmpty.trees.length === 0);
+		const splitMissing = await fetch(`${prefsServer2.url}api/trees/split`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ source: "pi", sessionId: "no-such-session" }),
+		});
+		check("trees：拆分不存在的会话 404", splitMissing.status === 404, String(splitMissing.status));
+		const cancelMissing = await fetch(`${prefsServer2.url}api/trees/cancel`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ jobId: "nope" }),
+		});
+		check("trees：取消不存在的任务 404", cancelMissing.status === 404, String(cancelMissing.status));
 		const prefsTreeModel = await fetch(`${prefsServer2.url}api/prefs`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },

@@ -60,6 +60,14 @@ Ask pi directly in the browser about any trajectory session — answers come fro
 - Delivery menu: choose "queue" or "interrupt" when the console is busy
 - A single toggle flips "independent / forward", and the mode is remembered per session
 
+### Topic trees
+
+Split one long session into multiple topic trees, one window per tree; open a tree to see only its rounds.
+
+- Toolbar “Split” (right of Distill): rule-based split (token sets + tool families + continuation words); nodes are user prompts with chain/branch edges; overwriting asks for a second click, and clicking again while running cancels (intermediate state stays in memory only)
+- “View” menu (formerly “Full”): all rounds / full / model plus the topic list; selecting a topic enters the tree-scoped trajectory view (search, folding and details are limited to that tree), breadcrumb returns
+- Topbar settings (right of the chat button) → “Split model”: pick an arbitration model with the same model menu (default “rules only”), persisted in SQLite
+
 ### Knowledge base · knowledge
 
 Index-style notes distilled from trajectories: jump back to the source event, never a copy.

@@ -78,6 +78,13 @@ const state = {
 	perspectiveOpen: false,
 	// 轮次排序：asc = 从旧到新（默认）/ desc = 从新到旧；「会话开始」不参与排序。真源是全局偏好 roundOrder
 	roundOrder: "asc",
+	// 主题树：treeId 非空时 main-inner 只渲染该树的轮次；trees 是 /api/trees 的缓存
+	treeId: null,
+	treeKeys: null,
+	trees: [],
+	treesAt: 0,
+	splitJob: null,
+	splitConfirmUntil: 0,
 	sortOpen: false,
 	searchIndex: new TrajectorySearchIndex(),
 	query: "",
@@ -971,9 +978,17 @@ function setMenuOpen(open) {
 	el("filter-menu").querySelector('button[role^="menuitem"]')?.focus();
 }
 
-/** 视角菜单：全量／模型二选一（menuitemradio，选中项带勾）。 */
+/** 视角菜单：视图（全量／模型）＋ 拆分出的主题树。 */
 function renderPerspectiveMenu() {
-	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "轨迹视角" })];
+	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "视图" })];
+	const exitItem = h(
+		"button",
+		{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(!state.treeId), dataset: { tree: "" } },
+		svgIcon("all", "menu-item-icon"),
+		h("span", { class: "menu-item-label", text: "全部轮次" }),
+		!state.treeId ? svgIcon("check", "menu-check") : null,
+	);
+	nodes.push(exitItem);
 	for (const opt of PERSPECTIVE_OPTIONS) {
 		const checked = state.perspective === opt.value;
 		nodes.push(
@@ -986,6 +1001,24 @@ function renderPerspectiveMenu() {
 			),
 		);
 	}
+	nodes.push(h("div", { class: "menu-label", role: "presentation", text: "主题" }));
+	if (!state.trees.length) {
+		nodes.push(h("div", { class: "menu-label", role: "presentation", text: state.treesAt ? "尚未拆分（点工具栏「拆分」）" : "主题加载中…" }));
+	} else {
+		for (const tree of state.trees) {
+			const active = state.treeId === tree.id;
+			const range = tree.nodes.length ? `${tree.nodes[0].qIndex + 1}–${tree.nodes[tree.nodes.length - 1].qIndex + 1}` : "";
+			nodes.push(
+				h(
+					"button",
+					{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(active), dataset: { tree: tree.id }, title: tree.title },
+					h("span", { class: "menu-item-label", text: tree.title }),
+					h("span", { class: "chat-context-more", text: range }),
+					active ? svgIcon("check", "menu-check") : null,
+				),
+			);
+		}
+	}
 	el("perspective-menu").replaceChildren(...nodes);
 }
 
@@ -995,14 +1028,23 @@ function setPerspectiveMenuOpen(open) {
 	el("perspective-btn").setAttribute("aria-expanded", String(open));
 	if (open) {
 		renderPerspectiveMenu();
+		void loadTrees().then(() => {
+			if (state.perspectiveOpen) renderPerspectiveMenu();
+		});
 		el("perspective-menu").querySelector('button[role^="menuitem"]')?.focus();
 	}
 }
 
 function updatePerspectiveButton() {
 	const opt = PERSPECTIVE_OPTIONS.find((o) => o.value === state.perspective) ?? PERSPECTIVE_OPTIONS[0];
-	el("perspective-label").textContent = opt.label;
-	el("perspective-btn").title = `切换轨迹视角（当前：${opt.label}）：${opt.title}`;
+	const tree = state.treeId ? state.trees.find((item) => item.id === state.treeId) : null;
+	el("perspective-label").textContent = tree ? "视图 · 主题" : "视图";
+	el("perspective-btn").title = tree ? `当前主题：${tree.title}（点开切换）` : `切换视图（当前：${opt.label}）：${opt.title}`;
+	const crumb = el("tree-crumb");
+	if (crumb) {
+		crumb.hidden = !tree;
+		if (tree) el("tree-crumb-title").textContent = tree.title;
+	}
 }
 
 function setPerspective(value) {
@@ -1011,6 +1053,152 @@ function setPerspective(value) {
 	queueGlobalPrefs({ perspective: value });
 	updatePerspectiveButton();
 	renderMain();
+}
+
+// ---------------------------------------------------------------- 主题树（拆分 + 视图）
+
+const TREES_TTL_MS = 30_000;
+
+/** 轮次在树里的节点键：与 server/topic-tree.mjs 的 questionNodeKey 一致。 */
+function questionNodeKey(question) {
+	const user = (question?.events ?? []).find((event) => event?.kind === "user" && typeof event.id === "string" && event.id);
+	return user?.id ?? `q${question?.index ?? "?"}`;
+}
+
+async function loadTrees(force = false) {
+	if (!state.selectedId) {
+		state.trees = [];
+		state.treesAt = Date.now();
+		return;
+	}
+	if (!force && state.treesAt && Date.now() - state.treesAt < TREES_TTL_MS) return;
+	try {
+		const params = new URLSearchParams({ source: state.source, session: state.selectedId });
+		const res = await fetch(`/api/trees?${params}`);
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		state.trees = Array.isArray(data?.trees) ? data.trees : [];
+	} catch {
+		state.trees = [];
+	}
+	state.treesAt = Date.now();
+	// 当前主题被重新拆分后可能已不存在
+	if (state.treeId && !state.trees.some((tree) => tree.id === state.treeId)) {
+		state.treeId = null;
+		state.treeKeys = null;
+		renderMain();
+	}
+	updatePerspectiveButton();
+}
+
+function enterTree(treeId) {
+	if (!treeId) {
+		state.treeId = null;
+		state.treeKeys = null;
+	} else {
+		const tree = state.trees.find((item) => item.id === treeId);
+		state.treeId = tree?.id ?? null;
+		state.treeKeys = tree ? new Set(tree.nodes.map((node) => node.key)) : null;
+	}
+	updatePerspectiveButton();
+	renderMain();
+	main.scrollTop = 0;
+}
+
+function setSplitButton(label, options = {}) {
+	el("split-label").textContent = label;
+	const btn = el("split-btn");
+	btn.setAttribute("aria-pressed", String(options.busy === true));
+	btn.classList.toggle("is-busy", options.busy === true);
+	btn.title = options.busy ? "正在拆分主题：点击取消" : "按主题拆分轨迹（规则切分，可在设置里指定模型）";
+}
+
+function stopSplitPolling() {
+	if (state.splitJob?.timer) clearInterval(state.splitJob.timer);
+}
+
+/** 取消拆分：只丢弃本次中间态，不动已有树与视图。 */
+async function cancelSplit() {
+	const job = state.splitJob;
+	if (!job) return;
+	stopSplitPolling();
+	state.splitJob = null;
+	setSplitButton("拆分");
+	try {
+		const res = await fetch("/api/trees/cancel", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ jobId: job.id }),
+		});
+		const data = await res.json().catch(() => null);
+		if (res.ok && data?.status === "done") {
+			// 手速太快：任务已经落库，按完成处理，别谎报“已取消”
+			await loadTrees(true);
+			setSync(`已拆出 ${data.trees ?? state.trees.length} 棵主题树`, "ok");
+			return;
+		}
+		setSync("已取消拆分", "warn");
+	} catch {
+		/* 取消失败也不影响本地已恢复的状态 */
+	}
+}
+
+async function startSplit() {
+	if (!state.selectedId) return;
+	await loadTrees();
+	// 已有主题：两步确认（4 秒内再点一次），避免误覆盖
+	if (state.trees.length && Date.now() > state.splitConfirmUntil) {
+		state.splitConfirmUntil = Date.now() + 4000;
+		setSplitButton("确认拆分？");
+		setTimeout(() => {
+			if (!state.splitJob && el("split-label").textContent === "确认拆分？") setSplitButton("拆分");
+		}, 4000);
+		return;
+	}
+	state.splitConfirmUntil = 0;
+	stopSplitPolling();
+	setSplitButton("拆分中", { busy: true });
+	try {
+		const res = await fetch("/api/trees/split", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ source: state.source, sessionId: state.selectedId }),
+		});
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		const job = { id: data.jobId, timer: null };
+		state.splitJob = job;
+		job.timer = setInterval(() => void pollSplit(job), 400);
+	} catch (err) {
+		setSplitButton("拆分");
+		setSync(`拆分失败：${err.message}`, "err");
+	}
+}
+
+async function pollSplit(job) {
+	if (state.splitJob !== job) return;
+	try {
+		const res = await fetch(`/api/trees/split?job=${encodeURIComponent(job.id)}`);
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		if (data.status === "running") return;
+		stopSplitPolling();
+		state.splitJob = null;
+		if (data.status === "done") {
+			await loadTrees(true);
+			setSplitButton("拆分");
+			setSync(`已拆出 ${data.trees ?? state.trees.length} 棵主题树`, "ok");
+			return;
+		}
+		setSplitButton("拆分");
+		if (data.status === "cancelled") setSync("已取消拆分", "warn");
+		else setSync(`拆分失败：${data.error ?? data.status}`, "err");
+	} catch (err) {
+		stopSplitPolling();
+		state.splitJob = null;
+		setSplitButton("拆分");
+		setSync(`拆分状态丢失：${err.message}`, "warn");
+	}
 }
 
 /**
@@ -1325,11 +1513,19 @@ function renderMain() {
 		mainInner.replaceChildren(h("div", { class: "empty", text: "左侧选择一个会话查看轨迹" }));
 		return;
 	}
-	const questions = state.data?.questions ?? [];
+	const allQuestions = state.data?.questions ?? [];
+	// 主题视图：只渲染该树内的轮次（搜索、折叠、详情都随之限定）
+	const questions = state.treeId && state.treeKeys ? allQuestions.filter((q) => state.treeKeys.has(questionNodeKey(q))) : allQuestions;
 	if (questions.length === 0) {
-		mainInner.replaceChildren(h("div", { class: "empty", text: "该会话还没有提问（或正在加载）" }));
+		mainInner.replaceChildren(
+			h("div", {
+				class: "empty",
+				text: state.treeId ? "该主题下没有可显示的轮次（可能已被裁剪或过滤）" : "该会话还没有提问（或正在加载）",
+			}),
+		);
 		return;
 	}
+	updatePerspectiveButton();
 	const matches = state.searchIndex.search(state.query);
 	const terms = state.query.trim() ? state.query.trim().split(/\s+/) : [];
 	// 模型视角：现行压缩摘要是模型上下文的第一条消息，提升到时间线最前；
@@ -3023,11 +3219,27 @@ el("perspective-btn").addEventListener("click", (e) => {
 
 el("perspective-menu").addEventListener("click", (e) => {
 	e.stopPropagation();
+	const treeItem = e.target.closest("button[data-tree]");
+	if (treeItem) {
+		enterTree(treeItem.dataset.tree);
+		setPerspectiveMenuOpen(false);
+		el("perspective-btn").focus();
+		return;
+	}
 	const item = e.target.closest("button[data-perspective]");
 	if (!item) return;
 	setPerspective(item.dataset.perspective);
 	setPerspectiveMenuOpen(false);
 	el("perspective-btn").focus();
+});
+
+// 主题视图面包屑：回到全部轮次
+el("tree-back").addEventListener("click", () => enterTree(""));
+
+// 拆分按钮：空闲发起；拆分中点击取消
+el("split-btn").addEventListener("click", () => {
+	if (state.splitJob) void cancelSplit();
+	else void startSplit();
 });
 
 // 视角菜单键盘导航：上下循环 / Escape 关闭回按钮
@@ -3352,6 +3564,9 @@ function selectSession(id, from = null) {
 	state.canCropEntry = false;
 	state.hiddenUserIds = new Set();
 	state.query = "";
+	state.treeId = null;
+	state.treeKeys = null;
+	if (state.splitJob) void cancelSplit();
 	state.toolNames = [];
 	state.deriveTargets = new Map();
 	state.deriveNames = new Map();

@@ -119,7 +119,7 @@
 				<div id="perspective-root" class="menu-root">
 					<button id="perspective-btn" class="tb-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="轨迹视角：全量历史或模型上下文">
 						<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.4 6s1.8-3.2 4.6-3.2S10.6 6 10.6 6 8.8 9.2 6 9.2 1.4 6 1.4 6z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><circle cx="6" cy="6" r="1.5" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
-						<span id="perspective-label">全量</span>
+						<span id="perspective-label">视图</span>
 					</button>
 					<div id="perspective-menu" class="menu" role="menu" hidden></div>
 				</div>
@@ -131,10 +131,18 @@
 					<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.8 1.8h2.4M5.6 1.8v3.3L2.9 9.7c-.3.5.1 1.1.7 1.1h4.8c.6 0 1-.6.7-1.1L6.4 5.1V1.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
 					<span id="distill-label">蒸馏</span>
 				</button>
+				<button id="split-btn" class="tb-btn" type="button" aria-pressed="false" title="按主题拆分轨迹（规则切分，可在设置里指定模型）">
+					<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.8 6h3.2M5 6l2-2.6h3.2M5 6l2 2.6h3.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="1.8" cy="6" r="0.9" fill="currentColor"/></svg>
+					<span id="split-label">拆分</span>
+				</button>
 				<label class="tb-search" title="搜索轨迹">
 					<svg class="tb-search-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.25"/><path d="M10.5 10.5 13.5 13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
 					<input id="search" type="search" placeholder="搜索" aria-label="搜索轨迹">
 				</label>
+			</div>
+			<div id="tree-crumb" class="tree-crumb" hidden>
+				<button id="tree-back" class="tb-btn" type="button" title="回到全部视图">← 视图</button>
+				<span id="tree-crumb-title" class="tree-crumb-title"></span>
 			</div>
 			<div id="main-inner" class="main-inner"></div>
 			<section id="knowledge-view" class="workspace-view" hidden>

@@ -36,6 +36,30 @@ import { forwardToConsole } from "./console-forward.mjs";
 import { listSessions, findSession, dropSessionCache, DEFAULT_SESSIONS_ROOT, LIVE_WINDOW_MS } from "./sessions.mjs";
 import { listCodexSessions, readCodexSession, readGuardianApproval, DEFAULT_CODEX_ROOT } from "./codex.mjs";
 import { scanToolOrigins } from "./tool-origins.mjs";
+import { splitTopicTrees } from "./topic-tree.mjs";
+
+/** 主题拆分任务（只在内存；取消即丢弃，成功才在一个事务里落库）。 */
+const treeJobs = new Map();
+const TREE_JOB_TTL_MS = 5 * 60_000;
+
+function treeJobSnapshot(job) {
+	return {
+		jobId: job.id,
+		status: job.status,
+		stage: job.stage,
+		processed: job.processed,
+		total: job.total,
+		trees: job.status === "done" ? job.result?.trees ?? 0 : null,
+		model: job.model,
+		error: job.error ?? null,
+	};
+}
+
+function pruneTreeJobs(nowMs = Date.now()) {
+	for (const [id, job] of treeJobs) {
+		if (job.finishedAt && nowMs - job.finishedAt > TREE_JOB_TTL_MS) treeJobs.delete(id);
+	}
+}
 
 /**
  * 设置对话框用的模型列表：读 <agentDir>/models.json（providers[*].models），
@@ -659,10 +683,11 @@ export function createTrajectoryServer(options) {
 			const pathname = url.pathname;
 			const isChatPrefix = pathname.startsWith("/api/chat/");
 			const isKnowledgeWrite = pathname === "/api/knowledge/collection" || pathname === "/api/knowledge/note";
+			const isTreeWrite = pathname === "/api/trees/split" || pathname === "/api/trees/cancel";
 			const gate = requestGate(
 				req,
 				isChatPrefix,
-				pathname === "/api/prefs" || pathname === "/api/prefs/session" || pathname === "/api/session/delete" || isKnowledgeWrite,
+				pathname === "/api/prefs" || pathname === "/api/prefs/session" || pathname === "/api/session/delete" || isKnowledgeWrite || isTreeWrite,
 			);
 			if (gate) {
 				sendJson(res, gate.status, { error: gate.error });
@@ -678,6 +703,7 @@ export function createTrajectoryServer(options) {
 					pathname !== "/api/prefs" &&
 					pathname !== "/api/prefs/session" &&
 					!isKnowledgeWrite &&
+					!isTreeWrite &&
 					!CHAT_POSTS.has(pathname)
 				) {
 					sendJson(res, 405, { error: "method not allowed" });
@@ -702,6 +728,146 @@ export function createTrajectoryServer(options) {
 				startedAt: bootIso,
 					scope: options.scope ?? null,
 				});
+				return;
+			}
+			if (pathname === "/api/trees") {
+				// 主题树：已保存的拆分结果（按轮次聚类的插件侧视图）
+				if (req.method !== "GET" && req.method !== "HEAD") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				const src = sourceParam(url);
+				if (src.error) {
+					sendJson(res, 400, { error: src.error });
+					return;
+				}
+				const treeSession = url.searchParams.get("session") ?? "";
+				if (!treeSession) {
+					sendJson(res, 400, { error: "缺少 session" });
+					return;
+				}
+				try {
+					sendJson(res, 200, stateDb.getTopicTrees(src.id, treeSession));
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/split") {
+				if (req.method !== "POST") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				const source = String(body?.source ?? "");
+				const sessionId = String(body?.sessionId ?? body?.session ?? "");
+				const srcCheck = sourceParam(new URL(`http://x/?source=${encodeURIComponent(source)}&id=${encodeURIComponent(sessionId)}`));
+				if (srcCheck.error) {
+					sendJson(res, 400, { error: srcCheck.error });
+					return;
+				}
+				let session;
+				try {
+					session = resolveSession(readSessions(srcCheck.id), sessionId);
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+					return;
+				}
+				if (!session) {
+					sendJson(res, 404, { error: "会话不存在（可能已被删除或列表已刷新）" });
+					return;
+				}
+				pruneTreeJobs();
+				const job = {
+					id: `treejob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+					status: "running",
+					stage: "load",
+					processed: 0,
+					total: 0,
+					model: "rules",
+					controller: new AbortController(),
+					result: null,
+					error: null,
+					finishedAt: 0,
+				};
+				treeJobs.set(job.id, job);
+				const tick = () => new Promise((resolveTick) => setImmediate(resolveTick));
+				void (async () => {
+					try {
+						await tick();
+						if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
+						job.stage = "projection";
+						const entry = getProjection(session, srcCheck.id);
+						const questions = entry.full?.questions ?? entry.light?.questions ?? [];
+						job.total = questions.filter((item) => Number(item?.index) >= 0).length;
+						await tick();
+						if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
+						job.stage = "split";
+						const split = splitTopicTrees(questions);
+						job.processed = job.total;
+						await tick();
+						if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
+						job.stage = "persist";
+						const result = stateDb.replaceTopicTrees(srcCheck.id, sessionId, { version: split.version, trees: split.trees, model: "rules" });
+						job.result = result;
+						job.status = "done";
+						job.stage = "done";
+					} catch (err) {
+						if (err?.cancelled || job.controller.signal.aborted) {
+							job.status = "cancelled";
+							job.stage = "cancelled";
+							job.result = null;
+						} else {
+							job.status = "error";
+							job.error = err.message;
+						}
+					} finally {
+						job.finishedAt = Date.now();
+						pruneTreeJobs();
+					}
+				})();
+				sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
+				return;
+			}
+			if (pathname === "/api/trees/cancel") {
+				if (req.method !== "POST") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				const job = treeJobs.get(String(body?.jobId ?? ""));
+				if (!job) {
+					sendJson(res, 404, { error: "任务不存在" });
+					return;
+				}
+				job.controller.abort();
+				if (job.status === "running") {
+					job.status = "cancelled";
+					job.stage = "cancelled";
+					job.result = null;
+					job.finishedAt = Date.now();
+				}
+				sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
 				return;
 			}
 			if (pathname === "/api/models") {
