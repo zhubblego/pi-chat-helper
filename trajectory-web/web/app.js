@@ -1096,10 +1096,10 @@ function updatePerspectiveButton() {
 	if (!crumb) return;
 	crumb.hidden = !inTopics;
 	if (!inTopics) return;
-	const back = el("tree-back");
-	back.textContent = tree ? "← 主题" : "← 视图";
-	back.title = tree ? "回到主题总览" : "回到全部视图";
-	el("tree-crumb-title").textContent = tree ? tree.title : "主题";
+	const title = el("tree-crumb-title");
+	title.textContent = tree ? `主题：${tree.title}` : "主题";
+	// 树视图给主题名加底色，突出「当前在某棵树里」
+	title.classList.toggle("is-tree", Boolean(tree));
 }
 
 // ---------------------------------------------------------------- 主题树（拆分 + 视图）
@@ -3403,16 +3403,7 @@ el("tree-confirm").addEventListener("pointerdown", (event) => {
 	if (event.target === el("tree-confirm")) closeTreeConfirm(true);
 });
 
-// 主题面包屑：树内 → 主题总览；总览 → 全部视图
-el("tree-back").addEventListener("click", () => {
-	if (state.treeId) openTopics();
-	else {
-		state.treeOverview = false;
-		updatePerspectiveButton();
-		renderMain();
-		main.scrollTop = 0;
-	}
-});
+// 主题面包屑只显示当前位置；切换视图走「视图」菜单（无返回按钮）
 
 // 拆分按钮：空闲发起；拆分中点击取消
 el("split-btn").addEventListener("click", () => {

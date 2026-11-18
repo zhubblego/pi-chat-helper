@@ -794,6 +794,10 @@ const check = (label, cond, extra = "") => {
 		"主题树：拆分按钮/视图菜单/树内过滤/取消清理",
 		indexSource.includes('id="split-btn"') &&
 			indexSource.includes('id="tree-crumb"') &&
+			indexSource.includes('id="tree-crumb-title"') &&
+			!indexSource.includes('id="tree-back"') &&
+			appSource.includes("主题：${tree.title}") &&
+			styleSource.includes(".tree-crumb-title.is-tree") &&
 			indexSource.includes('<span id="perspective-label">视图</span>') &&
 			appSource.includes("async function startSplit()") &&
 			appSource.includes("async function cancelSplit()") &&

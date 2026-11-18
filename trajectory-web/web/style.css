@@ -3473,6 +3473,23 @@ details summary {
 	font: var(--dsw-font-xxs-12);
 }
 
+/* 树视图：主题名加底色（主题色浅底），和总览区分开 */
+.tree-crumb-title.is-tree {
+	max-width: min(720px, 76vw);
+	padding: 2px 10px;
+	border: 1px solid var(--dsw-static-deepseek-200);
+	border-radius: var(--dsw-radius-xs);
+	background: var(--dsw-static-deepseek-50);
+	color: var(--dsw-alias-state-business-primary);
+	font: var(--dsw-font-xxs-strong-12);
+}
+
+body[data-ds-dark-theme] .tree-crumb-title.is-tree {
+	border-color: var(--dsw-static-deepseek-800);
+	background: var(--dsw-static-deepseek-900);
+	color: var(--dsw-static-deepseek-300);
+}
+
 /* 主题总览：一棵树一张卡（1–4 棵单行铺开，多了自动换行） */
 .tree-overview {
 	padding: 20px clamp(16px, 3vw, 32px) 40px;
