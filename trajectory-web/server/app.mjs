@@ -36,6 +36,49 @@ import { forwardToConsole } from "./console-forward.mjs";
 import { listSessions, findSession, dropSessionCache, DEFAULT_SESSIONS_ROOT, LIVE_WINDOW_MS } from "./sessions.mjs";
 import { listCodexSessions, readCodexSession, readGuardianApproval, DEFAULT_CODEX_ROOT } from "./codex.mjs";
 import { scanToolOrigins } from "./tool-origins.mjs";
+
+/**
+ * 设置对话框用的模型列表：读 <agentDir>/models.json（providers[*].models），
+ * 只有 auth 没有 models 的 provider 从 models-store.json 目录兜底。
+ * 不 spawn 子进程、不依赖 pi 会话，缺文件时返回空列表。
+ */
+export function listConfiguredModels(agentDir) {
+	const readJson = (file) => {
+		try {
+			return JSON.parse(readFileSync(file, "utf8"));
+		} catch {
+			return null;
+		}
+	};
+	const modelsJson = readJson(join(agentDir, "models.json"));
+	const authJson = readJson(join(agentDir, "auth.json"));
+	const store = readJson(join(agentDir, "models-store.json"));
+	const providers = modelsJson && typeof modelsJson === "object" && !Array.isArray(modelsJson) ? modelsJson.providers : null;
+	const auth = authJson && typeof authJson === "object" && !Array.isArray(authJson) ? authJson : null;
+	const seen = new Set();
+	const out = [];
+	const push = (provider, model) => {
+		const id = typeof model?.id === "string" ? model.id : "";
+		if (!provider || !id) return;
+		const key = `${provider}\u0000${id}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		out.push({ provider, id, name: typeof model.name === "string" && model.name ? model.name : id, reasoning: model.reasoning === true });
+	};
+	const providerNames = new Set();
+	for (const [provider, conf] of Object.entries(providers ?? {})) {
+		providerNames.add(provider);
+		for (const model of Array.isArray(conf?.models) ? conf.models : []) push(provider, model);
+	}
+	for (const [provider, entry] of Object.entries(auth ?? {})) {
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+		providerNames.add(provider);
+		if (providers?.[provider]) continue;
+		for (const model of Array.isArray(store?.[provider]?.models) ? store[provider].models : []) push(provider, model);
+	}
+	out.sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
+	return { models: out, providers: [...providerNames].sort() };
+}
 import { openStateDb } from "./state-db.mjs";
 
 // 翻译转发：免费通道（无 key）；目标语言白名单。Google translate_a/single 逐段，
@@ -659,6 +702,15 @@ export function createTrajectoryServer(options) {
 				startedAt: bootIso,
 					scope: options.scope ?? null,
 				});
+				return;
+			}
+			if (pathname === "/api/models") {
+				// 设置对话框：可用模型列表（读 models.json/auth.json，不 spawn 子进程）
+				if (req.method !== "GET" && req.method !== "HEAD") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				sendJson(res, 200, listConfiguredModels(agentDir));
 				return;
 			}
 			if (pathname === "/api/knowledge") {

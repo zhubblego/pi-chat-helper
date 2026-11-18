@@ -820,7 +820,12 @@ const check = (label, cond, extra = "") => {
 			!knowledgeSource.includes("kb-detail-actions") &&
 			!knowledgeSource.includes("wise-") &&
 			prefsSource.includes('"roundOrder"') &&
-			appSource.includes("queueGlobalPrefs({ roundOrder: value })"),
+			appSource.includes("queueGlobalPrefs({ roundOrder: value })") &&
+			prefsSource.includes('"treeSplitModel"') &&
+			indexSource.includes('id="settings-btn"') &&
+			indexSource.includes('id="settings-tree-model"') &&
+			appSource.includes("function setAppSettingsOpen") &&
+			appSource.includes("/api/models"),
 			!knowledgeCss.includes(".kb-side {") &&
 			!knowledgeCss.includes(".kb-detail {"),
 	);

@@ -17,6 +17,7 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"perspective",
 	"foldAllRounds",
 	"roundOrder",
+	"treeSplitModel",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",
@@ -78,6 +79,8 @@ export function normalizeGlobalPrefs(value) {
 	if (PERSPECTIVE_PREF_VALUES.includes(value.perspective)) out.perspective = value.perspective;
 	if (typeof value.foldAllRounds === "boolean") out.foldAllRounds = value.foldAllRounds;
 	if (ROUND_ORDER_VALUES.includes(value.roundOrder)) out.roundOrder = value.roundOrder;
+	// 拆分用模型："" = 仅规则；否则 "provider/modelId"
+	if (typeof value.treeSplitModel === "string") out.treeSplitModel = value.treeSplitModel.slice(0, 200);
 	if (isPlainObject(value.translate)) out.translate = { ...value.translate };
 	if (typeof value.chatOpen === "boolean") out.chatOpen = value.chatOpen;
 	for (const key of ["chatWidth", "composerHeight"]) {

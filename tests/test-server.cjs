@@ -664,6 +664,15 @@ async function stopServer(child) {
 		});
 		const prefsAfterRestart = await (await fetch(`${prefsServer2.url}api/prefs`)).json();
 		check("prefs：重启后仍为 dark/revision 1", prefsAfterRestart.revision === 1 && prefsAfterRestart.global?.theme === "dark", JSON.stringify(prefsAfterRestart));
+		const prefsTreeModel = await fetch(`${prefsServer2.url}api/prefs`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ global: { treeSplitModel: "litellm/deepseek-v4-pro" } }),
+		});
+		const prefsTreeModelBody = await prefsTreeModel.json();
+		check("prefs：treeSplitModel 可写入（拆分模型）", prefsTreeModel.status === 200 && prefsTreeModelBody.global?.treeSplitModel === "litellm/deepseek-v4-pro", JSON.stringify(prefsTreeModelBody));
+		const modelsApi = await (await fetch(`${prefsServer2.url}api/models`)).json();
+		check("models：/api/models 返回列表形状", Array.isArray(modelsApi.models) && Array.isArray(modelsApi.providers), JSON.stringify(modelsApi).slice(0, 120));
 		const sessionAfterRestart = await (await fetch(`${prefsServer2.url}api/prefs/session?source=pi&session=prefs-session`)).json();
 		check("prefs/session：重启后仍持久", sessionAfterRestart.threadId === "thread-x" && sessionAfterRestart.mode === "forward" && sessionAfterRestart.contextIds?.length === 2, JSON.stringify(sessionAfterRestart));
 		await prefsServer2.close();

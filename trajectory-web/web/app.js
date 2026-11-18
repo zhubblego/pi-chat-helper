@@ -158,6 +158,8 @@ let globalPrefs = {
 	foldAllRounds: false,
 	// 轮次排序习惯：全局偏好，切会话/刷新后保持
 	roundOrder: "asc",
+	// 拆分用模型（"" = 仅规则）：全局偏好，设置对话框里选
+	treeSplitModel: "",
 	chatOpen: false,
 	chatWidth: 0,
 	composerHeight: 0,
@@ -362,6 +364,7 @@ function applyGlobalPrefs(global) {
 		state.roundOrder = normalized.roundOrder;
 		updateSortButton();
 	}
+	if (typeof normalized.treeSplitModel === "string") globalPrefs.treeSplitModel = normalized.treeSplitModel;
 	if (typeof normalized.chatOpen === "boolean") globalPrefs.chatOpen = normalized.chatOpen;
 	if (normalized.chatWidth !== undefined) globalPrefs.chatWidth = normalized.chatWidth;
 	if (normalized.composerHeight !== undefined) globalPrefs.composerHeight = normalized.composerHeight;
@@ -3498,6 +3501,123 @@ el("session-search").addEventListener("input", (e) => {
 	state.sessionQuery = e.target.value;
 	renderSessions();
 });
+
+// ---------------------------------------------------------------------------
+// 设置对话框（顶栏聊天按钮右侧）：先只有「主题树 → 拆分模型」一项，
+// 选择写进全局偏好 treeSplitModel（"" = 仅规则），持久化在 SQLite。
+// ---------------------------------------------------------------------------
+
+let settingsModels = null; // { models: [{provider,id,name}], providers: [] }
+let settingsModelsAt = 0;
+const SETTINGS_MODELS_TTL_MS = 60_000;
+
+function currentTreeModelLabel() {
+	const value = globalPrefs.treeSplitModel;
+	if (!value) return "仅规则";
+	const hit = settingsModels?.models?.find((m) => `${m.provider}/${m.id}` === value);
+	return hit ? `${hit.provider}/${hit.name}` : value;
+}
+
+function updateTreeModelLabel() {
+	const label = el("settings-tree-model-label");
+	if (!label) return;
+	label.textContent = currentTreeModelLabel();
+	el("settings-tree-model").title = globalPrefs.treeSplitModel ? `拆分模型：${currentTreeModelLabel()}` : "拆分模型：仅规则（不调用模型）";
+}
+
+function setTreeModelMenuOpen(open) {
+	const menu = el("settings-tree-model-menu");
+	if (!menu) return;
+	menu.hidden = !open;
+	el("settings-tree-model").setAttribute("aria-expanded", String(open));
+	if (open) renderTreeModelMenu();
+}
+
+function renderTreeModelMenu() {
+	const menu = el("settings-tree-model-menu");
+	if (!menu) return;
+	const nodes = [];
+	const item = (value, label, hint, checked) => {
+		const button = h("button", { class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(checked) }, h("span", { class: "menu-item-label", text: label }));
+		if (hint) button.append(h("span", { class: "chat-context-more", text: hint }));
+		button.addEventListener("click", () => {
+			globalPrefs.treeSplitModel = value;
+			queueGlobalPrefs({ treeSplitModel: value });
+			updateTreeModelLabel();
+			setTreeModelMenuOpen(false);
+			setSync(value ? `拆分模型：${label}` : "拆分模型：仅规则", "ok");
+		});
+		return button;
+	};
+	nodes.push(item("", "仅规则（不调用模型）", "", !globalPrefs.treeSplitModel));
+	if (!settingsModels) {
+		nodes.push(h("div", { class: "menu-label", role: "presentation", text: "正在加载模型…" }));
+		menu.replaceChildren(...nodes);
+		return;
+	}
+	if (!settingsModels.models.length) {
+		nodes.push(h("div", { class: "menu-label", role: "presentation", text: "没有可用模型（检查 models.json / auth.json）" }));
+	}
+	let group = "";
+	for (const model of settingsModels.models) {
+		if (model.provider !== group) {
+			group = model.provider;
+			nodes.push(h("div", { class: "menu-label", role: "presentation", text: group }));
+		}
+		const value = `${model.provider}/${model.id}`;
+		nodes.push(item(value, model.name, model.reasoning ? "推理" : "", globalPrefs.treeSplitModel === value));
+	}
+	menu.replaceChildren(...nodes);
+}
+
+async function ensureSettingsModels(refresh = false) {
+	if (!refresh && settingsModels && Date.now() - settingsModelsAt < SETTINGS_MODELS_TTL_MS) return;
+	try {
+		const res = await fetch("/api/models");
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		settingsModels = { models: Array.isArray(data?.models) ? data.models : [], providers: Array.isArray(data?.providers) ? data.providers : [] };
+		settingsModelsAt = Date.now();
+	} catch (err) {
+		settingsModels = { models: [], providers: [] };
+		settingsModelsAt = Date.now();
+		setSync(`模型列表不可用：${err.message}`, "warn");
+	}
+	updateTreeModelLabel();
+	if (!el("settings-tree-model-menu").hidden) renderTreeModelMenu();
+}
+
+function setAppSettingsOpen(open) {
+	const overlay = el("settings-overlay");
+	if (!overlay) return;
+	overlay.hidden = !open;
+	el("settings-btn").setAttribute("aria-pressed", String(open));
+	setTreeModelMenuOpen(false);
+	if (open) {
+		updateTreeModelLabel();
+		void ensureSettingsModels();
+	}
+}
+
+el("settings-btn").addEventListener("click", () => setAppSettingsOpen(el("settings-overlay").hidden));
+el("settings-close").addEventListener("click", () => setAppSettingsOpen(false));
+el("settings-overlay").addEventListener("pointerdown", (event) => {
+	if (event.target === el("settings-overlay")) setAppSettingsOpen(false);
+});
+el("settings-tree-model").addEventListener("click", (event) => {
+	event.stopPropagation();
+	setTreeModelMenuOpen(el("settings-tree-model-menu").hidden);
+});
+document.addEventListener(
+	"pointerdown",
+	(event) => {
+		if (el("settings-tree-model-menu")?.hidden) return;
+		if (event.target instanceof Element && (event.target.closest("#settings-tree-model-root") || event.target.closest("#settings-tree-model-menu"))) return;
+		setTreeModelMenuOpen(false);
+	},
+	true,
+);
+
 el("chat-btn").addEventListener("click", () => setChatOpen(!state.chatOpen));
 el("crop-btn").addEventListener("click", () => setCropMode(!state.cropMode));
 el("distill-btn").addEventListener("click", () => setDistillMode(!state.distillMode));
@@ -3623,6 +3743,15 @@ el("back-main").addEventListener("click", () => {
 // 遮罩点击不关闭：详情弹窗仅由关闭按钮（dv-close）或行被过滤/折叠时自动收起
 document.addEventListener("keydown", (e) => {
 	if (e.key === "Escape") {
+		// 顶栏设置对话框最优先关闭
+		if (!el("settings-overlay").hidden) {
+			if (!el("settings-tree-model-menu").hidden) {
+				setTreeModelMenuOpen(false);
+				return;
+			}
+			setAppSettingsOpen(false);
+			return;
+		}
 		// 会话右键菜单最上层收起
 		if (sessionMenu) {
 			closeSessionMenu();
