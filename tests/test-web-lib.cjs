@@ -814,9 +814,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("treeOverview") &&
 			appSource.includes("renderTopicOverview") &&
 			appSource.includes("function applyViewMode(") &&
-			appSource.includes("function currentViewMode()") &&
-			appSource.includes("applyViewMode(parent.dataset.mode)") &&
-			appSource.includes("applyViewMode(currentViewMode(), item.dataset.perspective)") &&
+			appSource.includes("function setViewPerspective(") &&
+			appSource.includes("applyViewMode(mode)") &&
+			appSource.includes("setViewPerspective(item.dataset.perspective)") &&
+			appSource.includes("renderPerspectiveMenu();") &&
 			appSource.includes("perspective-submenu") &&
 			appSource.includes("perspective-parent") &&
 			appSource.includes("tree: [") &&

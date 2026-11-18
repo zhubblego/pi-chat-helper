@@ -1058,9 +1058,14 @@ function applyViewMode(mode, value) {
 	}
 }
 
-/** 当前一级视图（供二级菜单只改视角、不切层级）。 */
-function currentViewMode() {
-	return state.treeOverview || state.treeId ? "topics" : "general";
+/** 二级菜单：只换视角，保持当前层级（通用 / 主题总览 / 树内视图都不跳）。 */
+function setViewPerspective(value) {
+	if (!PERSPECTIVE_OPTIONS.some((opt) => opt.value === value)) return;
+	if (state.perspective === value) return;
+	state.perspective = value;
+	queueGlobalPrefs({ perspective: value });
+	updatePerspectiveButton();
+	renderMain();
 }
 
 function setPerspectiveMenuOpen(open) {
@@ -3366,15 +3371,18 @@ el("perspective-menu").addEventListener("click", (e) => {
 	const parent = e.target.closest(".perspective-parent");
 	if (parent) {
 		// 一级：点谁就切到谁的视图（通用 / 主题），菜单保持打开，方便接着选视角
-		const wrap = parent.closest(".perspective-sub");
-		applyViewMode(parent.dataset.mode);
+		const mode = parent.dataset.mode;
+		applyViewMode(mode);
+		// 切层后重建菜单：二级的勾选要反映新层级 + 记住的视角
+		renderPerspectiveMenu();
+		const wrap = el("perspective-menu").querySelector(`.perspective-parent[data-mode="${mode}"]`)?.closest(".perspective-sub");
 		setPerspectiveSubOpen(wrap, true);
 		return;
 	}
 	const item = e.target.closest("button[data-mode][data-perspective]");
 	if (!item) return;
-	// 二级：只在一级视图上换视角，不改变层级
-	applyViewMode(currentViewMode(), item.dataset.perspective);
+	// 二级：只在一级视图上换视角，不改变层级（树内视图也留在原树）
+	setViewPerspective(item.dataset.perspective);
 	setPerspectiveMenuOpen(false);
 	el("perspective-btn").focus();
 });
