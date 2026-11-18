@@ -981,16 +981,8 @@ function setMenuOpen(open) {
 /** 视角菜单：视图（全量／模型）＋ 拆分出的主题树。 */
 function renderPerspectiveMenu() {
 	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "视图" })];
-	const exitItem = h(
-		"button",
-		{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(!state.treeId), dataset: { tree: "" } },
-		svgIcon("all", "menu-item-icon"),
-		h("span", { class: "menu-item-label", text: "全部轮次" }),
-		!state.treeId ? svgIcon("check", "menu-check") : null,
-	);
-	nodes.push(exitItem);
 	for (const opt of PERSPECTIVE_OPTIONS) {
-		const checked = state.perspective === opt.value;
+		const checked = !state.treeId && state.perspective === opt.value;
 		nodes.push(
 			h(
 				"button",
@@ -1028,7 +1020,8 @@ function setPerspectiveMenuOpen(open) {
 	el("perspective-btn").setAttribute("aria-expanded", String(open));
 	if (open) {
 		renderPerspectiveMenu();
-		void loadTrees().then(() => {
+		// 每次打开菜单都拉一次：拆分/覆盖后立刻反映，不依赖 TTL
+		void loadTrees(true).then(() => {
 			if (state.perspectiveOpen) renderPerspectiveMenu();
 		});
 		el("perspective-menu").querySelector('button[role^="menuitem"]')?.focus();
@@ -1048,7 +1041,13 @@ function updatePerspectiveButton() {
 }
 
 function setPerspective(value) {
-	if (!PERSPECTIVE_OPTIONS.some((o) => o.value === value) || state.perspective === value) return;
+	if (!PERSPECTIVE_OPTIONS.some((o) => o.value === value)) return;
+	if (state.perspective === value && !state.treeId) return;
+	// 选「全量/模型」即退出主题视图（主题视图是额外视图，不是第三档视角）
+	if (state.treeId) {
+		state.treeId = null;
+		state.treeKeys = null;
+	}
 	state.perspective = value;
 	queueGlobalPrefs({ perspective: value });
 	updatePerspectiveButton();
@@ -1067,8 +1066,9 @@ function questionNodeKey(question) {
 
 async function loadTrees(force = false) {
 	if (!state.selectedId) {
+		// 会话还没选中：不写缓存时间，否则 30s 内都会跳过真正的请求
 		state.trees = [];
-		state.treesAt = Date.now();
+		state.treesAt = 0;
 		return;
 	}
 	if (!force && state.treesAt && Date.now() - state.treesAt < TREES_TTL_MS) return;
@@ -3233,7 +3233,7 @@ el("perspective-menu").addEventListener("click", (e) => {
 	el("perspective-btn").focus();
 });
 
-// 主题视图面包屑：回到全部轮次
+// 主题视图面包屑：回到全部视图
 el("tree-back").addEventListener("click", () => enterTree(""));
 
 // 拆分按钮：空闲发起；拆分中点击取消
@@ -3740,12 +3740,35 @@ function updateTreeModelLabel() {
 	el("settings-tree-model").title = globalPrefs.treeSplitModel ? `拆分模型：${currentTreeModelLabel()}` : "拆分模型：仅规则（不调用模型）";
 }
 
+function positionTreeModelMenu() {
+	const menu = el("settings-tree-model-menu");
+	const button = el("settings-tree-model");
+	if (!menu || !button) return;
+	const rect = button.getBoundingClientRect();
+	const menuWidth = Math.max(240, Math.round(rect.width));
+	const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuWidth - 8));
+	const estimated = Math.min(360, (settingsModels?.models?.length ?? 0) * 30 + 120);
+	const below = rect.bottom + 4;
+	const top = below + estimated > window.innerHeight - 8 ? Math.max(8, rect.top - estimated - 4) : below;
+	menu.style.position = "fixed";
+	menu.style.left = `${left}px`;
+	menu.style.top = `${top}px`;
+	menu.style.minWidth = `${menuWidth}px`;
+	menu.style.maxHeight = "min(60vh, 420px)";
+	menu.style.overflowY = "auto";
+	menu.style.zIndex = "520";
+}
+
 function setTreeModelMenuOpen(open) {
 	const menu = el("settings-tree-model-menu");
 	if (!menu) return;
 	menu.hidden = !open;
 	el("settings-tree-model").setAttribute("aria-expanded", String(open));
-	if (open) renderTreeModelMenu();
+	if (open) {
+		positionTreeModelMenu();
+		renderTreeModelMenu();
+		positionTreeModelMenu();
+	}
 }
 
 function renderTreeModelMenu() {
@@ -3799,10 +3822,14 @@ async function ensureSettingsModels(refresh = false) {
 		setSync(`模型列表不可用：${err.message}`, "warn");
 	}
 	updateTreeModelLabel();
-	if (!el("settings-tree-model-menu").hidden) renderTreeModelMenu();
+	if (!el("settings-tree-model-menu").hidden) {
+		renderTreeModelMenu();
+		positionTreeModelMenu();
+	}
 }
 
 function setAppSettingsOpen(open) {
+	if (!open) setTreeModelMenuOpen(false);
 	const overlay = el("settings-overlay");
 	if (!overlay) return;
 	overlay.hidden = !open;
@@ -3822,6 +3849,17 @@ el("settings-overlay").addEventListener("pointerdown", (event) => {
 el("settings-tree-model").addEventListener("click", (event) => {
 	event.stopPropagation();
 	setTreeModelMenuOpen(el("settings-tree-model-menu").hidden);
+});
+// 设置页滚动/窗口缩放时跟随按钮重定位（菜单用 fixed，避免被滚动容器裁剪）
+document.addEventListener(
+	"scroll",
+	() => {
+		if (!el("settings-tree-model-menu")?.hidden) positionTreeModelMenu();
+	},
+	true,
+);
+window.addEventListener("resize", () => {
+	if (!el("settings-tree-model-menu")?.hidden) positionTreeModelMenu();
 });
 document.addEventListener(
 	"pointerdown",

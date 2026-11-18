@@ -819,8 +819,12 @@ export function createTrajectoryServer(options) {
 						job.stage = "split";
 						const split = splitTopicTrees(questions);
 						job.processed = job.total;
-						await tick();
-						if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
+						// 规则切分是毫秒级：留一个可感知的窗口，让「拆分中」状态可见、取消真正可点
+						const startedAt = Date.now();
+						while (Date.now() - startedAt < 600) {
+							await new Promise((resolveDelay) => setTimeout(resolveDelay, 80));
+							if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
+						}
 						job.stage = "persist";
 						const result = stateDb.replaceTopicTrees(srcCheck.id, sessionId, { version: split.version, trees: split.trees, model: "rules" });
 						job.result = result;

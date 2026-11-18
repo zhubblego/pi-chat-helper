@@ -802,6 +802,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("/api/trees/split") &&
 			appSource.includes("/api/trees/cancel") &&
 			appSource.includes("state.treeKeys.has(questionNodeKey(q))") &&
+			appSource.includes('menu.style.position = "fixed"') &&
+			appSource.includes("if (state.treeId) {") &&
+			!appSource.includes("全部轮次") &&
+			indexSource.includes('M6 1.5l.5 1.05') &&
 			appSource.includes("function enterTree(") &&
 			!appSource.includes("pi-subagents"),
 	);
