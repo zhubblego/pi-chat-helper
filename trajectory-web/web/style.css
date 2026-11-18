@@ -3472,3 +3472,61 @@ details summary {
 	color: var(--dsw-alias-label-secondary);
 	font: var(--dsw-font-xxs-12);
 }
+
+/* 主题总览：一棵树一张卡（1–4 棵单行铺开，多了自动换行） */
+.tree-overview {
+	padding: 20px clamp(16px, 3vw, 32px) 40px;
+}
+
+.tree-overview-head {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+	margin-bottom: 14px;
+}
+
+.tree-overview-head h2 {
+	margin: 0;
+	font: var(--dsw-font-xl-strong-18);
+	color: var(--dsw-alias-label-primary);
+}
+
+.tree-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: 12px;
+}
+
+.tree-card {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 14px 16px;
+	border: 1px solid var(--dsw-alias-border-l1);
+	border-radius: var(--dsw-radius-md);
+	background: var(--dsw-alias-bg-layer-2);
+	color: var(--dsw-alias-label-primary);
+	cursor: pointer;
+	text-align: start;
+}
+
+.tree-card:hover {
+	border-color: var(--dsw-alias-state-business-primary);
+}
+
+.tree-card-title {
+	font: var(--dsw-font-xs-strong-13);
+	line-height: 1.5;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.tree-card-meta {
+	display: flex;
+	gap: 10px;
+	color: var(--dsw-alias-label-tertiary);
+	font: var(--dsw-font-xxxs-11);
+}

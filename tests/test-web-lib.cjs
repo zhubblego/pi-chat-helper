@@ -807,6 +807,12 @@ const check = (label, cond, extra = "") => {
 			!appSource.includes("全部轮次") &&
 			indexSource.includes('M6 1.5l.5 1.05') &&
 			appSource.includes("function enterTree(") &&
+			appSource.includes("function openTopics(") &&
+			appSource.includes("treeOverview") &&
+			appSource.includes("renderTopicOverview") &&
+			appSource.includes("dataset: { topics: \"1\" }") &&
+			!appSource.includes("dataset: { tree: tree.id }") &&
+			styleSource.includes(".tree-grid") &&
 			!appSource.includes("pi-subagents"),
 	);
 

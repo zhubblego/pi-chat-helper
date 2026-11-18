@@ -81,6 +81,7 @@ const state = {
 	// 主题树：treeId 非空时 main-inner 只渲染该树的轮次；trees 是 /api/trees 的缓存
 	treeId: null,
 	treeKeys: null,
+	treeOverview: false,
 	trees: [],
 	treesAt: 0,
 	splitJob: null,
@@ -982,7 +983,7 @@ function setMenuOpen(open) {
 function renderPerspectiveMenu() {
 	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "视图" })];
 	for (const opt of PERSPECTIVE_OPTIONS) {
-		const checked = !state.treeId && state.perspective === opt.value;
+		const checked = !state.treeId && !state.treeOverview && state.perspective === opt.value;
 		nodes.push(
 			h(
 				"button",
@@ -993,24 +994,16 @@ function renderPerspectiveMenu() {
 			),
 		);
 	}
-	nodes.push(h("div", { class: "menu-label", role: "presentation", text: "主题" }));
-	if (!state.trees.length) {
-		nodes.push(h("div", { class: "menu-label", role: "presentation", text: state.treesAt ? "尚未拆分（点工具栏「拆分」）" : "主题加载中…" }));
-	} else {
-		for (const tree of state.trees) {
-			const active = state.treeId === tree.id;
-			const range = tree.nodes.length ? `${tree.nodes[0].qIndex + 1}–${tree.nodes[tree.nodes.length - 1].qIndex + 1}` : "";
-			nodes.push(
-				h(
-					"button",
-					{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(active), dataset: { tree: tree.id }, title: tree.title },
-					h("span", { class: "menu-item-label", text: tree.title }),
-					h("span", { class: "chat-context-more", text: range }),
-					active ? svgIcon("check", "menu-check") : null,
-				),
-			);
-		}
-	}
+	const inTopics = state.treeOverview || Boolean(state.treeId);
+	nodes.push(
+		h(
+			"button",
+			{ class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(inTopics), dataset: { topics: "1" }, title: "按主题查看已拆分的轨迹" },
+			h("span", { class: "menu-item-label", text: "主题" }),
+			state.trees.length ? h("span", { class: "chat-context-more", text: String(state.trees.length) }) : null,
+			inTopics ? svgIcon("check", "menu-check") : null,
+		),
+	);
 	el("perspective-menu").replaceChildren(...nodes);
 }
 
@@ -1031,19 +1024,28 @@ function setPerspectiveMenuOpen(open) {
 function updatePerspectiveButton() {
 	const opt = PERSPECTIVE_OPTIONS.find((o) => o.value === state.perspective) ?? PERSPECTIVE_OPTIONS[0];
 	const tree = state.treeId ? state.trees.find((item) => item.id === state.treeId) : null;
-	el("perspective-label").textContent = tree ? "视图 · 主题" : "视图";
-	el("perspective-btn").title = tree ? `当前主题：${tree.title}（点开切换）` : `切换视图（当前：${opt.label}）：${opt.title}`;
+	const inTopics = state.treeOverview || Boolean(tree);
+	el("perspective-label").textContent = inTopics ? "视图 · 主题" : "视图";
+	el("perspective-btn").title = tree
+		? `当前主题：${tree.title}（点开切换）`
+		: state.treeOverview
+			? "主题总览（点开切换）"
+			: `切换视图（当前：${opt.label}）：${opt.title}`;
 	const crumb = el("tree-crumb");
-	if (crumb) {
-		crumb.hidden = !tree;
-		if (tree) el("tree-crumb-title").textContent = tree.title;
-	}
+	if (!crumb) return;
+	crumb.hidden = !inTopics;
+	if (!inTopics) return;
+	const back = el("tree-back");
+	back.textContent = tree ? "← 主题" : "← 视图";
+	back.title = tree ? "回到主题总览" : "回到全部视图";
+	el("tree-crumb-title").textContent = tree ? tree.title : "主题";
 }
 
 function setPerspective(value) {
 	if (!PERSPECTIVE_OPTIONS.some((o) => o.value === value)) return;
-	if (state.perspective === value && !state.treeId) return;
-	// 选「全量/模型」即退出主题视图（主题视图是额外视图，不是第三档视角）
+	if (state.perspective === value && !state.treeId && !state.treeOverview) return;
+	// 选「全量/模型」即退出主题相关视图（主题视图是额外视图，不是第三档视角）
+	state.treeOverview = false;
 	if (state.treeId) {
 		state.treeId = null;
 		state.treeKeys = null;
@@ -1091,7 +1093,21 @@ async function loadTrees(force = false) {
 	updatePerspectiveButton();
 }
 
+/** 主题总览：一棵树一张卡片；点卡片进入树内轨迹视图。 */
+function openTopics() {
+	state.treeOverview = true;
+	state.treeId = null;
+	state.treeKeys = null;
+	updatePerspectiveButton();
+	renderMain();
+	main.scrollTop = 0;
+	void loadTrees(true).then(() => {
+		if (state.treeOverview) renderMain();
+	});
+}
+
 function enterTree(treeId) {
+	state.treeOverview = false;
 	if (!treeId) {
 		state.treeId = null;
 		state.treeKeys = null;
@@ -1187,6 +1203,7 @@ async function pollSplit(job) {
 		if (data.status === "done") {
 			await loadTrees(true);
 			setSplitButton("拆分");
+			if (state.treeOverview) renderMain();
 			setSync(`已拆出 ${data.trees ?? state.trees.length} 棵主题树`, "ok");
 			return;
 		}
@@ -1505,12 +1522,56 @@ function renderEvent(ev, terms = [], cropped = false) {
 	);
 }
 
+/** 主题总览（网格卡片）：一棵树一张卡，点卡片进入树内轨迹。 */
+function renderTopicOverview() {
+	updatePerspectiveButton();
+	if (!state.trees.length) {
+		mainInner.replaceChildren(
+			h(
+				"div",
+				{ class: "empty" },
+				h("div", { text: "还没有主题" }),
+				h("div", { class: "muted", text: "点工具栏「拆分」按提问主题切分这条会话" }),
+			),
+		);
+		return;
+	}
+	const cards = state.trees.map((tree) => {
+		const first = tree.nodes[0];
+		const last = tree.nodes[tree.nodes.length - 1];
+		const range = first && last ? `${first.qIndex + 1}–${last.qIndex + 1} 轮` : `${tree.nodes.length} 轮`;
+		const branches = tree.nodes.filter((node) => node.kind === "branch").length;
+		return h(
+			"button",
+			{ class: "tree-card", type: "button", dataset: { tree: tree.id }, title: tree.title },
+			h("span", { class: "tree-card-title", text: tree.title }),
+			h(
+				"span",
+				{ class: "tree-card-meta" },
+				h("span", { text: range }),
+				branches ? h("span", { text: `${branches} 个分支` }) : null,
+			),
+		);
+	});
+	mainInner.replaceChildren(
+		h("div", { class: "tree-overview" }, h("div", { class: "tree-overview-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` })), h("div", { class: "tree-grid" }, ...cards)),
+	);
+	mainInner.querySelector(".tree-grid")?.addEventListener("click", (event) => {
+		const card = event.target instanceof Element ? event.target.closest(".tree-card") : null;
+		if (card?.dataset.tree) enterTree(card.dataset.tree);
+	});
+}
+
 function renderMain() {
 	updateDeriveButtons();
 	// 详情面板常驻 ev-overlay（modal）：不受 mainInner replaceChildren 影响，
 	// el("dv-*") 的 getElementById 引用始终在文档内
 	if (!state.selectedId) {
 		mainInner.replaceChildren(h("div", { class: "empty", text: "左侧选择一个会话查看轨迹" }));
+		return;
+	}
+	if (state.treeOverview) {
+		renderTopicOverview();
 		return;
 	}
 	const allQuestions = state.data?.questions ?? [];
@@ -3219,9 +3280,9 @@ el("perspective-btn").addEventListener("click", (e) => {
 
 el("perspective-menu").addEventListener("click", (e) => {
 	e.stopPropagation();
-	const treeItem = e.target.closest("button[data-tree]");
-	if (treeItem) {
-		enterTree(treeItem.dataset.tree);
+	const topicsItem = e.target.closest("button[data-topics]");
+	if (topicsItem) {
+		openTopics();
 		setPerspectiveMenuOpen(false);
 		el("perspective-btn").focus();
 		return;
@@ -3233,8 +3294,16 @@ el("perspective-menu").addEventListener("click", (e) => {
 	el("perspective-btn").focus();
 });
 
-// 主题视图面包屑：回到全部视图
-el("tree-back").addEventListener("click", () => enterTree(""));
+// 主题面包屑：树内 → 主题总览；总览 → 全部视图
+el("tree-back").addEventListener("click", () => {
+	if (state.treeId) openTopics();
+	else {
+		state.treeOverview = false;
+		updatePerspectiveButton();
+		renderMain();
+		main.scrollTop = 0;
+	}
+});
 
 // 拆分按钮：空闲发起；拆分中点击取消
 el("split-btn").addEventListener("click", () => {
@@ -3566,6 +3635,7 @@ function selectSession(id, from = null) {
 	state.query = "";
 	state.treeId = null;
 	state.treeKeys = null;
+	state.treeOverview = false;
 	if (state.splitJob) void cancelSplit();
 	state.toolNames = [];
 	state.deriveTargets = new Map();
