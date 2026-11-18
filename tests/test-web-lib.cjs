@@ -811,7 +811,7 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("treeOverview") &&
 			appSource.includes("renderTopicOverview") &&
 			appSource.includes("dataset: { topics: \"1\" }") &&
-			!appSource.includes("dataset: { tree: tree.id }") &&
+			appSource.includes("tree-card") &&
 			styleSource.includes(".tree-grid") &&
 			!appSource.includes("pi-subagents"),
 	);
