@@ -3586,9 +3586,21 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	opacity: 0.55;
 }
 
-.tree-edge.is-branch {
-	stroke-dasharray: 3 2;
-	stroke-opacity: 0.8;
+.tree-edge.is-trunk {
+	stroke: var(--dsw-alias-border-l2);
+	stroke-width: 1.4;
+	opacity: 0.9;
+}
+
+.tree-edge.is-link {
+	stroke-dasharray: 3 3;
+	stroke-opacity: 0.75;
+	fill: none;
+}
+
+.tree-node.has-link {
+	stroke: var(--dsw-alias-bg-base);
+	stroke-width: 1.5;
 }
 
 .tree-node {
@@ -3597,13 +3609,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	stroke-width: 1;
 }
 
-.tree-node.is-branch {
-	fill: var(--dsw-static-deepseek-300);
-}
 
-body[data-ds-dark-theme] .tree-node.is-branch {
-	fill: var(--dsw-static-deepseek-600);
-}
 
 .tree-node-hit {
 	fill: transparent;
@@ -3631,7 +3637,7 @@ body[data-ds-dark-theme] .tree-node.is-branch {
 
 .tree-canvas.is-focusing .tree-edge.is-in-branch {
 	opacity: 1;
-	stroke-width: 2;
+	stroke-width: 2.2;
 }
 
 /* 折叠：隐藏后代节点与边 */

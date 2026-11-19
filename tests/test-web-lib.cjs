@@ -831,18 +831,20 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("function treeCanvas(") &&
 			appSource.includes("function renderTopicOverview(") &&
 			appSource.includes("区间）") &&
-			styleSource.includes(".tree-edge.is-branch") &&
+			styleSource.includes(".tree-edge.is-trunk") &&
+			styleSource.includes(".tree-edge.is-link") &&
 			styleSource.includes(".tree-band") &&
 			styleSource.includes(".tree-tip") &&
 			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round))") &&
 			appSource.includes("function focusTreeBranch(") &&
-			appSource.includes("laneOfBranch") &&
+			appSource.includes('"tree-edge is-trunk"') &&
+			appSource.includes('"tree-edge is-link"') &&
 			appSource.includes("function applyTreeCollapse(") &&
-			appSource.includes("countDescendants(") &&
+			appSource.includes("const cutoff = cutoffs.length ? Math.min(...cutoffs) : null") &&
 			styleSource.includes(".tree-toggle") &&
 			appSource.includes('toggle.setAttribute("dy", "0.34em")') &&
 			styleSource.includes(".is-collapsed-hidden") &&
-			appSource.includes("分支按「分支根轮次」从上到下排") &&
+
 			styleSource.includes(".tree-canvas.is-focusing") &&
 			styleSource.includes(".question.is-flash") &&
 			!appSource.includes("pi-subagents"),
