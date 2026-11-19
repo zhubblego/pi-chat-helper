@@ -1225,8 +1225,8 @@ function openTreeArchive() {
 }
 
 /**
- * 分支范围：从该分支所在的侧枝根一路到点击节点（含中间链式祖先，如 47 的父节点 34），
- * 再带上点击节点的所有后代；不包含兄弟分支。
+ * 分支范围：该分支线的完整轮次——从分叉点（侧枝根的父节点，如 22 前面的 20、47 前面的 34）
+ * 到点击节点，再带上点击节点的所有后代；不含兄弟分支，也不继续往分叉点之前上溯。
  */
 function branchScopeKeys(tree, branchKey) {
 	const layout = treeBranchLayout(tree);
@@ -1234,14 +1234,16 @@ function branchScopeKeys(tree, branchKey) {
 	const clicked = byKey.get(branchKey);
 	if (!clicked) return { keys: [], qIndex: null };
 	const keys = new Set();
+	const rootKey = layout.colorRoot.get(clicked.key) ?? clicked.key;
 	let cursor = clicked;
 	while (cursor) {
 		keys.add(cursor.key);
-		const parent = cursor.parent ? byKey.get(cursor.parent) : null;
-		// 停在主线节点（不属于任何侧枝层）；这样 34 这类分支祖先会被带上，而主线不被带进来
-		if (!parent || !layout.colorRoot.get(parent.key)) break;
-		cursor = parent;
+		if (cursor.key === rootKey) break;
+		cursor = cursor.parent ? byKey.get(cursor.parent) : null;
 	}
+	const root = byKey.get(rootKey);
+	const fork = root?.parent ? byKey.get(root.parent) : null;
+	if (fork) keys.add(fork.key);
 	const walk = (key) => {
 		for (const child of tree.nodes ?? []) {
 			if (child.parent !== key || keys.has(child.key)) continue;
