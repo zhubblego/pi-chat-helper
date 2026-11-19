@@ -1642,7 +1642,7 @@ function renderEvent(ev, terms = [], cropped = false) {
 
 /** 主题图：一棵树一条泳道，节点＝轮次；分支按颜色区分，可高亮整条分支。 */
 const TREE_STEP = 16; // 每轮横向像素
-const TREE_LANE_H = 13;
+const TREE_LANE_H = 17;
 const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
 function treeCanvas(tree) {
@@ -1727,21 +1727,23 @@ function treeCanvas(tree) {
 		hit.setAttribute("cy", String(y(laneOf(node))));
 		hit.setAttribute("r", "10");
 		hit.setAttribute("class", "tree-node-hit");
+		const childCount = childrenOf.get(node.key)?.length ?? 0;
+		const radius = childCount ? 7 : 5.2;
 		const dot = document.createElementNS(NS, "circle");
 		dot.setAttribute("cx", String(x(node.qIndex)));
 		dot.setAttribute("cy", String(y(laneOf(node))));
-		dot.setAttribute("r", node.kind === "branch" ? "4.6" : "5.2");
+		dot.setAttribute("r", String(radius));
 		dot.setAttribute("class", node.kind === "branch" ? "tree-node is-branch" : "tree-node");
 		if (color) dot.style.fill = color;
 		const title = document.createElementNS(NS, "title");
 		title.textContent = `第 ${node.qIndex + 1} 轮${node.kind === "branch" ? " · 分支" : ""}：${node.label ?? ""}`;
 		g.append(hit, dot, title);
-		const childCount = childrenOf.get(node.key)?.length ?? 0;
 		if (childCount) {
-			// 有子节点：节点右侧显示 −/+，点击节点本身即可收起/展开
+			// 有子节点：−/+ 画在节点内部，点击节点本身即可收起/展开
 			const toggle = document.createElementNS(NS, "text");
-			toggle.setAttribute("x", String(x(node.qIndex) + 7));
-			toggle.setAttribute("y", String(y(laneOf(node)) - 6));
+			toggle.setAttribute("x", String(x(node.qIndex)));
+			toggle.setAttribute("y", String(y(laneOf(node))));
+			toggle.setAttribute("dy", "0.34em");
 			toggle.setAttribute("class", "tree-toggle");
 			toggle.textContent = "−";
 			g.append(toggle);

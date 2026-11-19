@@ -840,6 +840,7 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("function applyTreeCollapse(") &&
 			appSource.includes("countDescendants(") &&
 			styleSource.includes(".tree-toggle") &&
+			appSource.includes('toggle.setAttribute("dy", "0.34em")') &&
 			styleSource.includes(".is-collapsed-hidden") &&
 			appSource.includes("分支按「分支根轮次」从上到下排") &&
 			styleSource.includes(".tree-canvas.is-focusing") &&

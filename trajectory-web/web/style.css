@@ -3612,7 +3612,7 @@ body[data-ds-dark-theme] .tree-node.is-branch {
 
 .tree-node-group:hover .tree-node {
 	fill: var(--dsw-alias-state-business-primary);
-	r: 6;
+	r: 8;
 }
 
 /* 分支高亮：其余节点/连线淡出，当前分支加粗 */
@@ -3640,18 +3640,14 @@ body[data-ds-dark-theme] .tree-node.is-branch {
 	display: none;
 }
 
-/* −/+ 折叠标记（有子节点的节点才有） */
+/* −/+ 折叠标记：画在节点内部（有子节点的节点才有） */
 .tree-toggle {
-	fill: var(--dsw-alias-label-tertiary);
+	fill: var(--dsw-alias-bg-base);
 	font-size: 10px;
-	font-weight: 600;
+	font-weight: 700;
 	text-anchor: middle;
 	pointer-events: none;
 	user-select: none;
-}
-
-.tree-node-group:hover .tree-toggle {
-	fill: var(--dsw-alias-label-primary);
 }
 
 .tree-tip {
