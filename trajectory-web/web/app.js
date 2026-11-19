@@ -1671,13 +1671,23 @@ function treeCanvas(tree) {
 		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
 	);
 	const laneOfBranch = new Map(roots.map((root, index) => [root, index + 1]));
-	const colorOf = new Map(roots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
+	// 颜色按「子树」：从主干分出的第一条分支定色，挂在它下面的子分支继承同一颜色
+	const colorRoot = new Map();
+	for (const node of ordered) {
+		const parent = node.parent ? byKey.get(node.parent) : null;
+		const inherited = parent ? colorRoot.get(parent.key) ?? null : null;
+		colorRoot.set(node.key, node.kind === "branch" ? inherited ?? node.key : inherited);
+	}
+	const colorRoots = [...new Set([...colorRoot.values()].filter(Boolean))].sort(
+		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
+	);
+	const colorOf = new Map(colorRoots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
 	const laneOf = (node) => {
 		const root = branchRoot.get(node.key);
 		return root ? laneOfBranch.get(root) ?? 1 : 0;
 	};
 	const colorFor = (node) => {
-		const root = branchRoot.get(node.key);
+		const root = colorRoot.get(node.key);
 		return root ? colorOf.get(root) ?? null : null;
 	};
 
@@ -1693,7 +1703,7 @@ function treeCanvas(tree) {
 	svg.setAttribute("height", String(H));
 	svg.setAttribute("class", "tree-canvas");
 	svg.setAttribute("role", "group");
-	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${roots.length} 条分支）`);
+	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${colorRoots.length} 棵子树）`);
 	svg.dataset.tree = tree.id;
 	svg._childrenOf = childrenOf;
 
