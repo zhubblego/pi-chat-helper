@@ -2224,6 +2224,7 @@ function renderTopicOverview() {
 		if (bandHead) enterTree(bandHead.dataset.bandHead);
 	});
 	graph.addEventListener("contextmenu", (event) => {
+		tip.hidden = true; // 右键菜单出现时立刻收起悬停提示，避免两层浮层叠着
 		const target = event.target instanceof Element ? event.target : null;
 		const group = target?.closest(".tree-node-group");
 		const bandHead = target?.closest(".tree-band-head");
