@@ -32,10 +32,11 @@ check("版本号存在", typeof TOPIC_TREE_VERSION === "string" && TOPIC_TREE_VE
 
 {
 	// 插入一个无关话题后，再回到原主题 → 作为该节点的分支
-	const result = splitTopicTrees([q(0, "修复登录重试逻辑"), q(1, "图表渲染很慢，优化图表性能"), q(2, "登录重试逻辑 backoff 上限")]);
+	const result = splitTopicTrees([q(0, "登录重试 backoff"), q(1, "登录重试 指标 面板 图表"), q(2, "登录重试 backoff 抖动")]);
 	const tree = result.trees.find((item) => item.nodes.some((node) => node.qIndex === 2));
 	const node = tree?.nodes.find((item) => item.qIndex === 2);
-	check("分支：回到旧主题挂到原节点", result.trees.length === 2 && node?.kind === "branch" && node.parent === "u0:user");
+	check("分支：回到旧主题挂到原节点", result.trees.length === 1 && node?.kind === "branch" && node.parent === "u0:user");
+	check("主线：chain 接主线尾，分支不占主线", tree?.nodes[1].kind === "chain" && tree?.nodes[1].parent === "u0:user");
 }
 
 {

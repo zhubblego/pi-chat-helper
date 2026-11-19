@@ -838,9 +838,9 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round))") &&
 			appSource.includes("function focusTreeBranch(") &&
 			appSource.includes('"tree-edge is-trunk"') &&
-			appSource.includes('"tree-edge is-link"') &&
+			appSource.includes('"tree-edge is-branch"') &&
 			appSource.includes("function applyTreeCollapse(") &&
-			appSource.includes("const cutoff = cutoffs.length ? Math.min(...cutoffs) : null") &&
+			appSource.includes("const isHidden = (key) =>") &&
 			styleSource.includes(".tree-toggle") &&
 			appSource.includes('toggle.setAttribute("dy", "0.34em")') &&
 			styleSource.includes(".is-collapsed-hidden") &&

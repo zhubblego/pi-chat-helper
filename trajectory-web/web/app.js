@@ -1650,57 +1650,72 @@ function treeCanvas(tree) {
 	const NS = "http://www.w3.org/2000/svg";
 	const nodes = tree.nodes ?? [];
 	const byKey = new Map(nodes.map((node) => [node.key, node]));
-	// A 语义：主线＝树内轮次按时间顺序（每一轮接上一轮）；「回到旧主题」只画关联弧
 	const ordered = [...nodes].sort((a, b) => a.qIndex - b.qIndex);
-	const trunkIndex = new Map(ordered.map((node) => [node.key, node.qIndex]));
-	const arcs = ordered.filter((node) => node.kind === "branch" && node.parent && byKey.has(node.parent));
-	const arcLane = new Map(arcs.map((node, index) => [node.key, index + 1]));
-	const colorOf = new Map(arcs.map((node, index) => [node.key, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
+	const childrenOf = new Map();
+	for (const node of nodes) {
+		if (!node.parent) continue;
+		if (!childrenOf.has(node.parent)) childrenOf.set(node.parent, []);
+		childrenOf.get(node.parent).push(node.key);
+	}
+
+	// B 语义：主线＝chain 节点按时间成线；每个分支节点开一条侧枝（其子节点沿用该侧枝）
+	const branchRoot = new Map();
+	for (const node of nodes) {
+		const parent = node.parent ? byKey.get(node.parent) : null;
+		const root = node.kind === "branch" ? node.key : parent ? (branchRoot.get(parent.key) ?? null) : null;
+		branchRoot.set(node.key, root);
+	}
+	const roots = [...new Set([...branchRoot.values()].filter(Boolean))].sort(
+		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
+	);
+	const laneOfBranch = new Map(roots.map((root, index) => [root, index + 1]));
+	const colorOf = new Map(roots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
+	const laneOf = (node) => {
+		const root = branchRoot.get(node.key);
+		return root ? laneOfBranch.get(root) ?? 1 : 0;
+	};
+	const colorFor = (node) => {
+		const root = branchRoot.get(node.key);
+		return root ? colorOf.get(root) ?? null : null;
+	};
 
 	const maxQ = Math.max(0, ...nodes.map((node) => node.qIndex));
-	const laneCount = Math.max(1, arcs.length);
+	const laneCount = Math.max(1, roots.length + 1);
 	const W = 28 + (maxQ + 1) * TREE_STEP;
-	const H = 20 + laneCount * TREE_ARC_H + (laneCount ? 8 : 0);
-	const trunkY = 12;
+	const H = 20 + laneCount * TREE_LANE_H;
 	const x = (qIndex) => 14 + qIndex * TREE_STEP;
-	const arcY = (lane) => trunkY + 8 + lane * TREE_ARC_H;
+	const y = (lane) => 12 + lane * TREE_LANE_H;
 	const svg = document.createElementNS(NS, "svg");
 	svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 	svg.setAttribute("width", String(W));
 	svg.setAttribute("height", String(H));
 	svg.setAttribute("class", "tree-canvas");
 	svg.setAttribute("role", "group");
-	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${arcs.length} 条关联）`);
+	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${roots.length} 条分支）`);
 	svg.dataset.tree = tree.id;
+	svg._childrenOf = childrenOf;
 
-	// 主线：时间相邻的两轮之间画实线（跨别的树的轮次时中间留空）
-	for (let i = 1; i < ordered.length; i++) {
-		const prev = ordered[i - 1];
-		const node = ordered[i];
-		const line = document.createElementNS(NS, "path");
-		line.setAttribute("d", `M${x(prev.qIndex)} ${trunkY}L${x(node.qIndex)} ${trunkY}`);
-		line.setAttribute("class", "tree-edge is-trunk");
-		line.dataset.from = prev.key;
-		line.dataset.to = node.key;
-		svg.append(line);
-	}
-	// 关联弧：从当前轮回到更早的轮，单独占层、上色
-	for (const node of arcs) {
-		const parent = byKey.get(node.parent);
+	for (const node of ordered) {
+		const parent = node.parent ? byKey.get(node.parent) : null;
 		if (!parent) continue;
-		const lane = arcLane.get(node.key) ?? 1;
-		const curve = document.createElementNS(NS, "path");
-		const x1 = x(node.qIndex);
-		const x2 = x(parent.qIndex);
-		const y2 = arcY(lane);
-		curve.setAttribute("d", `M${x1} ${trunkY}C${x1} ${y2} ${x2} ${y2} ${x2} ${trunkY}`);
-		curve.setAttribute("class", "tree-edge is-link");
-		curve.dataset.to = node.key;
-		curve.dataset.from = parent.key;
-		curve.style.stroke = colorOf.get(node.key) ?? "";
-		svg.append(curve);
+		const path = document.createElementNS(NS, "path");
+		const x1 = x(parent.qIndex);
+		const y1 = y(laneOf(parent));
+		const x2 = x(node.qIndex);
+		const y2 = y(laneOf(node));
+		const sameLane = y1 === y2;
+		if (sameLane) path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
+		else path.setAttribute("d", `M${x1} ${y1}C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}`);
+		path.setAttribute("class", sameLane ? "tree-edge is-trunk" : "tree-edge is-branch");
+		path.dataset.to = node.key;
+		path.dataset.from = parent.key;
+		path.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		const color = colorFor(node);
+		if (color) path.style.stroke = color;
+		svg.append(path);
 	}
 
+	// 主线节点先画（层级低），分支节点后画
 	for (const node of ordered) {
 		const g = document.createElementNS(NS, "g");
 		g.setAttribute("class", "tree-node-group");
@@ -1709,29 +1724,30 @@ function treeCanvas(tree) {
 		g.dataset.kind = node.kind;
 		g.dataset.key = node.key;
 		g.dataset.parent = node.parent ?? "";
-		g.dataset.link = arcs.some((item) => item.key === node.key) ? node.parent ?? "" : "";
+		g.dataset.branchRoot = branchRoot.get(node.key) ?? "";
 		g.dataset.parentRound = node.parent && byKey.get(node.parent) ? String(byKey.get(node.parent).qIndex) : "";
-		const isLast = node.qIndex === ordered[ordered.length - 1]?.qIndex;
-		g.dataset.children = isLast ? "0" : "1";
-		const linkColor = colorOf.get(node.key) ?? null;
+		const children = childrenOf.get(node.key)?.length ?? 0;
+		g.dataset.children = String(children);
+		const color = colorFor(node);
 		const hit = document.createElementNS(NS, "circle");
 		hit.setAttribute("cx", String(x(node.qIndex)));
-		hit.setAttribute("cy", String(trunkY));
+		hit.setAttribute("cy", String(y(laneOf(node))));
 		hit.setAttribute("r", "10");
 		hit.setAttribute("class", "tree-node-hit");
 		const dot = document.createElementNS(NS, "circle");
 		dot.setAttribute("cx", String(x(node.qIndex)));
-		dot.setAttribute("cy", String(trunkY));
-		dot.setAttribute("r", isLast ? "5.2" : "7");
+		dot.setAttribute("cy", String(y(laneOf(node))));
+		dot.setAttribute("r", children ? "7" : "5.2");
 		dot.setAttribute("class", node.kind === "branch" ? "tree-node has-link" : "tree-node");
+		if (color) dot.style.fill = color;
 		const title = document.createElementNS(NS, "title");
 		const parentQ = node.parent && byKey.get(node.parent) ? byKey.get(node.parent).qIndex + 1 : null;
 		title.textContent = `第 ${node.qIndex + 1} 轮${parentQ ? ` · 关联第 ${parentQ} 轮` : ""}：${node.label ?? ""}`;
 		g.append(hit, dot, title);
-		if (!isLast) {
+		if (children) {
 			const toggle = document.createElementNS(NS, "text");
 			toggle.setAttribute("x", String(x(node.qIndex)));
-			toggle.setAttribute("y", String(trunkY));
+			toggle.setAttribute("y", String(y(laneOf(node))));
 			toggle.setAttribute("dy", "0.34em");
 			toggle.setAttribute("class", "tree-toggle");
 			toggle.textContent = "−";
@@ -1742,36 +1758,40 @@ function treeCanvas(tree) {
 	return svg;
 }
 
-/** 折叠状态落到画布（A 语义）：收起某轮之后的主线，关联弧随之隐藏。 */
+/** 折叠：脑图式收起该节点的所有后代（沿 parent 链）。 */
 function applyTreeCollapse(canvas, collapsed) {
 	const groups = [...canvas.querySelectorAll(".tree-node-group")];
-	const cutoffs = groups.filter((group) => collapsed.has(group.dataset.key)).map((group) => Number(group.dataset.round));
-	const cutoff = cutoffs.length ? Math.min(...cutoffs) : null;
-	const hiddenKeys = new Set();
+	const byKey = new Map(groups.map((group) => [group.dataset.key, group]));
+	const hidden = new Set();
+	const isHidden = (key) => {
+		let parent = byKey.get(key)?.dataset.parent;
+		while (parent) {
+			if (collapsed.has(parent) || hidden.has(parent)) return true;
+			parent = byKey.get(parent)?.dataset.parent;
+		}
+		return false;
+	};
 	for (const group of groups) {
-		const hide = cutoff !== null && Number(group.dataset.round) > cutoff;
-		if (hide) hiddenKeys.add(group.dataset.key);
+		const hide = isHidden(group.dataset.key);
+		if (hide) hidden.add(group.dataset.key);
 		group.classList.toggle("is-collapsed-hidden", hide);
 		const toggle = group.querySelector(".tree-toggle");
 		if (toggle) toggle.textContent = collapsed.has(group.dataset.key) ? "+" : "−";
 	}
 	for (const edge of canvas.querySelectorAll(".tree-edge")) {
-		const hide = hiddenKeys.has(edge.dataset.to) || (edge.dataset.from && hiddenKeys.has(edge.dataset.from));
+		const hide = hidden.has(edge.dataset.to) || (edge.dataset.from && hidden.has(edge.dataset.from));
 		edge.classList.toggle("is-collapsed-hidden", hide);
 	}
 }
 
-/** 高亮一条关联弧及其两端（没有关联时只高亮节点本身）。 */
-function focusTreeBranch(canvas, key) {
-	canvas.classList.toggle("is-focusing", Boolean(key));
-	const group = key ? canvas.querySelector(`.tree-node-group[data-key="${CSS.escape(key)}"]`) : null;
-	const link = group?.dataset.link ?? "";
-	for (const item of canvas.querySelectorAll(".tree-node-group")) {
-		item.classList.toggle("is-in-branch", Boolean(key) && (item.dataset.key === key || item.dataset.key === link));
+/** 高亮一条分支（分支根及其所有后代所在的整条侧枝），传空则清除。 */
+function focusTreeBranch(canvas, branchKey) {
+	canvas.classList.toggle("is-focusing", Boolean(branchKey));
+	for (const group of canvas.querySelectorAll(".tree-node-group")) {
+		group.classList.toggle("is-in-branch", Boolean(branchKey) && group.dataset.branchRoot === branchKey);
 	}
 	for (const edge of canvas.querySelectorAll(".tree-edge")) {
-		const on = Boolean(key) && (edge.dataset.to === key || (link && edge.dataset.from === link && edge.dataset.to === key));
-		edge.classList.toggle("is-in-branch", on);
+		edge.classList.toggle("is-in-branch", Boolean(branchKey) && edge.dataset.branchRoot === branchKey);
 	}
 }
 
@@ -1836,7 +1856,7 @@ function renderTopicOverview() {
 				applyTreeCollapse(canvas, collapsedFor());
 				canvas.addEventListener("mouseover", (event) => {
 					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
-					if (group) focusTreeBranch(canvas, group.dataset.key);
+					if (group) focusTreeBranch(canvas, group.dataset.branchRoot || "");
 				});
 				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
 				canvas.addEventListener("click", (event) => {

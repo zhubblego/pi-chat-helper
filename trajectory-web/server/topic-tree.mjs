@@ -106,6 +106,8 @@ export function splitTopicTrees(questions, options = {}) {
 	const gray = [];
 	/** 已落位的节点：key → { tree, node, features } */
 	const placed = new Map();
+	/** 每棵树的「主线尾」：chain 接主线尾，分支不占主线（主线＝前后依赖的时间线）。 */
+	const spineTail = new Map();
 	let last = null;
 
 	for (const question of rounds) {
@@ -128,11 +130,13 @@ export function splitTopicTrees(questions, options = {}) {
 		if (last && isContinuation(question) && !features.tools.size) {
 			const parent = placed.get(last.key);
 			const tree = parent.tree;
-			node.parent = last.key;
+			const tail = spineTail.get(tree.id);
+			node.parent = tail ? tail.key : last.key;
 			node.kind = "chain";
 			node.score = 1;
 			tree.nodes.push(node);
 			placed.set(key, { tree, node, features });
+			spineTail.set(tree.id, { key, features });
 			last = { tree, key, features };
 			continue;
 		}
@@ -149,17 +153,20 @@ export function splitTopicTrees(questions, options = {}) {
 			node.kind = "root";
 			node.score = bestScore;
 			placed.set(key, { tree, node, features });
+			spineTail.set(tree.id, { key, features });
 			last = { tree, key, features };
 			continue;
 		}
 
-		const branch = bestScore >= prevScore + thresholds.branchMargin;
+		const branch = bestScore >= prevScore + thresholds.branchMargin && best.key !== spineTail.get(best.tree.id)?.key;
 		const tree = best.tree;
-		node.parent = best.key;
+		// 分支挂到更相关的旧节点；否则接主线尾（主线按时间前后依赖）
+		node.parent = branch ? best.key : spineTail.get(tree.id)?.key ?? best.key;
 		node.kind = branch ? "branch" : "chain";
 		node.score = bestScore;
 		tree.nodes.push(node);
 		placed.set(key, { tree, node, features });
+		if (!branch) spineTail.set(tree.id, { key, features });
 		last = { tree, key, features };
 
 		const distance = Math.abs(bestScore - thresholds.newTree);
