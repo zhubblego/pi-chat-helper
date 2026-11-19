@@ -83,6 +83,7 @@ const state = {
 	treeId: null,
 	treeKeys: null,
 	treeOverview: false,
+	treeArchive: false,
 	treeCollapsed: new Set(),
 	treeBranch: null,
 	trees: [],
@@ -308,6 +309,11 @@ const ICONS = {
 		["circle", { cx: 9.2, cy: 2.6, r: 1.1 }],
 		["circle", { cx: 9.2, cy: 9.4, r: 1.1 }],
 		["path", { d: "M3.6 6h1.9V2.6h2.6M5.5 6v3.4h2.6" }],
+	],
+	archive: [
+		["path", { d: "M2 3.2h8" }],
+		["path", { d: "M2.8 3.2v7h6.4v-7" }],
+		["path", { d: "M4.5 3.2V1.8h3v1.4M4.5 6h3" }],
 	],
 	eye: [
 		["path", { d: "M1.4 6s1.8-3.2 4.6-3.2S10.6 6 10.6 6 8.8 9.2 6 9.2 1.4 6 1.4 6z" }],
@@ -1012,7 +1018,7 @@ function renderPerspectiveMenu() {
 		);
 		const sub = h("div", { class: "menu perspective-submenu", role: "menu", hidden: true });
 		for (const opt of PERSPECTIVE_OPTIONS) {
-			const checked = (mode === "topics" ? inTopics : !inTopics) && state.perspective === opt.value;
+			const checked = (mode === "topics" ? inTopics && !state.treeArchive : !inTopics) && state.perspective === opt.value;
 			sub.append(
 				h(
 					"button",
@@ -1020,6 +1026,24 @@ function renderPerspectiveMenu() {
 					svgIcon(opt.value === "model" ? "eye" : "all", "menu-item-icon"),
 					h("span", { class: "menu-item-label", text: opt.label }),
 					checked ? svgIcon("check", "menu-check") : null,
+				),
+			);
+		}
+		if (mode === "topics") {
+			sub.append(
+				h(
+					"button",
+					{
+						class: "menu-item",
+						type: "button",
+						role: "menuitemradio",
+						"aria-checked": String(state.treeArchive),
+						dataset: { mode: "topics", archive: "1" },
+						title: "查看不参与主题的轮次（已移出）",
+					},
+					svgIcon("archive", "menu-item-icon"),
+					h("span", { class: "menu-item-label", text: "已移出" }),
+					state.treeArchive ? svgIcon("check", "menu-check") : null,
 				),
 			);
 		}
@@ -1051,6 +1075,10 @@ function setPerspectiveSubOpen(wrapper, open) {
  * value 省略时保持当前视角。
  */
 function applyViewMode(mode, value) {
+	if (mode === "topics" && value === "archive") {
+		openTreeArchive();
+		return;
+	}
 	if (value && PERSPECTIVE_OPTIONS.some((opt) => opt.value === value)) {
 		state.perspective = value;
 		queueGlobalPrefs({ perspective: value });
@@ -1059,6 +1087,7 @@ function applyViewMode(mode, value) {
 		openTopics();
 	} else {
 		state.treeOverview = false;
+		state.treeArchive = false;
 		state.treeId = null;
 		state.treeKeys = null;
 		state.treeBranch = null;
@@ -1095,13 +1124,15 @@ function setPerspectiveMenuOpen(open) {
 function updatePerspectiveButton() {
 	const opt = PERSPECTIVE_OPTIONS.find((o) => o.value === state.perspective) ?? PERSPECTIVE_OPTIONS[0];
 	const tree = state.treeId ? state.trees.find((item) => item.id === state.treeId) : null;
-	const inTopics = state.treeOverview || Boolean(tree);
+	const inTopics = state.treeOverview || Boolean(tree) || state.treeArchive;
 	el("perspective-label").textContent = inTopics ? "视图 · 主题" : "视图";
 	el("perspective-btn").title = tree
 		? `当前主题：${tree.title}（点开切换）`
-		: state.treeOverview
-			? "主题总览（点开切换）"
-			: `切换视图（当前：${opt.label}）：${opt.title}`;
+		: state.treeArchive
+			? "已移出的轮次（点开切换）"
+			: state.treeOverview
+				? "主题总览（点开切换）"
+				: `切换视图（当前：${opt.label}）：${opt.title}`;
 	const crumb = el("tree-crumb");
 	if (!crumb) return;
 	crumb.hidden = !inTopics;
@@ -1112,7 +1143,9 @@ function updatePerspectiveButton() {
 		? branch
 			? `主题：${tree.title} · 分支 @第 ${Number(branch.qIndex) + 1} 轮`
 			: `主题：${tree.title}`
-		: "主题";
+		: state.treeArchive
+			? "已移出"
+			: "主题";
 	// 树视图给主题名加底色，突出「当前在某棵树里」
 	title.classList.toggle("is-tree", Boolean(tree));
 }
@@ -1164,6 +1197,7 @@ async function loadTrees(force = false) {
 /** 主题总览：一棵树一张卡片；点卡片进入树内轨迹视图。 */
 function openTopics() {
 	state.treeOverview = true;
+	state.treeArchive = false;
 	state.treeId = null;
 	state.treeKeys = null;
 	state.treeBranch = null;
@@ -1173,6 +1207,60 @@ function openTopics() {
 	void loadTrees(true).then(() => {
 		if (state.treeOverview) renderMain();
 	});
+}
+
+/** 主题 → 已移出：独立页面，列出不参与主题的轮次（唯一归档入口）。 */
+function openTreeArchive() {
+	state.treeArchive = true;
+	state.treeOverview = false;
+	state.treeId = null;
+	state.treeKeys = null;
+	state.treeBranch = null;
+	updatePerspectiveButton();
+	renderMain();
+	main.scrollTop = 0;
+	void loadTrees(true).then(() => {
+		if (state.treeArchive) renderMain();
+	});
+}
+
+/** 已移出页：每行显示轮次/来源主题/范围，单独恢复；不往主题页散布恢复入口。 */
+function renderTreeArchive() {
+	updatePerspectiveButton();
+	state.summaryZone = null;
+	const rows = (state.treesExcluded ?? []).slice().sort((a, b) => a.qIndex - b.qIndex || String(a.key).localeCompare(String(b.key)));
+	const list = rows.length
+		? h(
+				"div",
+				{ class: "tree-archive-list" },
+				...rows.map((entry) =>
+					h(
+						"div",
+						{ class: "tree-archive-row" },
+						h("span", { class: "tree-archive-round", text: `第 ${entry.qIndex + 1} 轮` }),
+						h("span", { class: "tree-archive-label", text: entry.label || "（无摘要）" }),
+						h("span", { class: "tree-archive-meta", text: entry.treeTitle ? `来自「${entry.treeTitle}」` : "" }),
+						h("span", { class: "tree-archive-scope", text: entry.subtree ? `含 ${entry.count ?? 1} 轮` : "只移出这一轮" }),
+						h("button", { class: "kb-btn", type: "button", text: "恢复", onclick: () => void treeResetNode(entry.key) }),
+					),
+				),
+		  )
+		: h("div", { class: "empty" }, h("div", { text: "没有已移出的轮次" }), h("div", { class: "muted", text: "在主题图里右键节点 →「不参与主题」" }));
+	mainInner.replaceChildren(
+		h(
+			"div",
+			{ class: "tree-archive" },
+			h(
+				"div",
+				{ class: "tree-archive-head" },
+				h("h2", { text: "已移出" }),
+				h("span", { class: "side-count", text: `${rows.length} 轮` }),
+				state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
+				h("span", { class: "muted tree-graph-hint", text: "这些轮次不参与主题；点「恢复」放回原树，或回到主题总览继续调整" }),
+			),
+			list,
+		),
+	);
 }
 
 /** 收集某个分支节点及其所有后代（按 parent 链）。 */
@@ -1191,6 +1279,7 @@ function branchScopeKeys(tree, branchKey) {
 
 function enterTree(treeId, round = null, branchKey = null) {
 	state.treeOverview = false;
+	state.treeArchive = false;
 	if (!treeId) {
 		state.treeId = null;
 		state.treeKeys = null;
@@ -1990,13 +2079,6 @@ function placeTreeMenu(menu, ctx) {
 	menu.querySelector(".menu-item")?.focus();
 }
 
-/** 「已移出」列表：给被隐藏的轮次一个恢复入口（节点已不在图上，不能靠右键）。 */
-function openExcludedMenu(anchor) {
-	const rect = anchor.getBoundingClientRect();
-	state.treeMenu = { kind: "excluded", x: rect.left, y: rect.bottom + 4, view: "root" };
-	renderTreeMenu();
-}
-
 /** 右键菜单：节点操作分多态（root / 选父 / 选目标主题 / 选目标节点），避免嵌套子菜单的悬停问题。 */
 function renderTreeMenu() {
 	const ctx = state.treeMenu;
@@ -2009,22 +2091,6 @@ function renderTreeMenu() {
 			{ class: "menu-item", type: "button", role: "menuitem", disabled: options.disabled === true, onclick: onClick },
 			h("span", { class: "menu-item-label", text: label }),
 		);
-
-	if (ctx.kind === "excluded") {
-		state.treeMenu = ctx;
-		menu.append(
-			h("div", { class: "menu-label", text: "已移出的轮次" }),
-			...state.treesExcluded.map((entry) =>
-				item(`第 ${entry.qIndex + 1} 轮 · ${(entry.label || "").slice(0, 26)}`, () => {
-					closeTreeMenu();
-					void treeResetNode(entry.key);
-				}),
-			),
-		);
-		if (!state.treesExcluded.length) menu.append(item("没有已移出的轮次", () => {}, { disabled: true }));
-		placeTreeMenu(menu, ctx);
-		return;
-	}
 
 	state.treeMenu = ctx;
 	const tree = state.trees.find((entry) => entry.id === ctx.treeId);
@@ -2084,6 +2150,19 @@ function renderTreeMenu() {
 				),
 			);
 			if (!others.length) menu.append(item("没有其它主题", () => {}, { disabled: true }));
+		} else if (ctx.view === "exclude") {
+			menu.append(
+				h("div", { class: "menu-label", text: "不参与主题" }),
+				item("← 返回", back),
+				item("只隐藏这一轮", () => {
+					closeTreeMenu();
+					void treePatchNode(node.key, { active: false, hideSubtree: false });
+				}),
+				item("隐藏这一轮及后续讨论", () => {
+					closeTreeMenu();
+					void treePatchNode(node.key, { active: false, hideSubtree: true });
+				}),
+			);
 		} else if (ctx.view === "target") {
 			const target = state.trees.find((entry) => entry.id === ctx.targetTreeId);
 			if (!target) {
@@ -2126,8 +2205,8 @@ function renderTreeMenu() {
 					renderTreeMenu();
 				}),
 				item("不参与主题", () => {
-					closeTreeMenu();
-					void treePatchNode(node.key, { active: false });
+					ctx.view = "exclude";
+					renderTreeMenu();
 				}),
 				...(node.manual
 					? [
@@ -2153,19 +2232,7 @@ function renderTopicOverview() {
 				"div",
 				{ class: "empty" },
 				h("div", { text: "还没有主题" }),
-				h("div", { class: "muted", text: state.treesExcluded.length ? "当前没有可见轮次，可先从已移出列表恢复" : "点工具栏「拆分」按提问主题切分这条会话" }),
-				state.treesExcluded.length
-					? h(
-							"button",
-							{
-								class: "tree-manual-btn tree-excluded-btn",
-								type: "button",
-								title: "查看并恢复被移出主题的轮次",
-								onclick: (event) => openExcludedMenu(event.currentTarget),
-							},
-							`已移出 ${state.treesExcluded.length} 轮`,
-						)
-					: null,
+				h("div", { class: "muted", text: state.treesExcluded.length ? "当前没有可见轮次；「视图 → 主题 → 已移出」可查看归档" : "点工具栏「拆分」按提问主题切分这条会话" }),
 			),
 		);
 		return;
@@ -2259,18 +2326,6 @@ function renderTopicOverview() {
 						"button",
 						{ class: "tree-manual-btn", type: "button", title: "清除本会话的全部人工调整", onclick: openTreeResetConfirm },
 						`手动调整 ${state.treesOverrideCount} 处 · 恢复自动`,
-					)
-				: null,
-			state.treesExcluded.length
-				? h(
-						"button",
-						{
-							class: "tree-manual-btn tree-excluded-btn",
-							type: "button",
-							title: "查看并恢复被移出主题的轮次",
-							onclick: (event) => openExcludedMenu(event.currentTarget),
-						},
-						`已移出 ${state.treesExcluded.length} 轮`,
 					)
 				: null,
 			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
@@ -2375,6 +2430,10 @@ function renderMain() {
 	// el("dv-*") 的 getElementById 引用始终在文档内
 	if (!state.selectedId) {
 		mainInner.replaceChildren(h("div", { class: "empty", text: "左侧选择一个会话查看轨迹" }));
+		return;
+	}
+	if (state.treeArchive) {
+		renderTreeArchive();
 		return;
 	}
 	if (state.treeOverview) {
@@ -4123,6 +4182,13 @@ el("perspective-menu").addEventListener("click", (e) => {
 		setPerspectiveSubOpen(wrap, true);
 		return;
 	}
+	const archive = e.target.closest("button[data-archive]");
+	if (archive) {
+		openTreeArchive();
+		setPerspectiveMenuOpen(false);
+		el("perspective-btn").focus();
+		return;
+	}
 	const item = e.target.closest("button[data-mode][data-perspective]");
 	if (!item) return;
 	// 二级：只在一级视图上换视角，不改变层级（树内视图也留在原树）
@@ -4492,6 +4558,7 @@ function selectSession(id, from = null) {
 	state.treeKeys = null;
 	state.treeBranch = null;
 	state.treeOverview = false;
+	state.treeArchive = false;
 	if (state.splitJob) void cancelSplit();
 	if (state.pendingSplit) closeTreeConfirm(true);
 	state.toolNames = [];

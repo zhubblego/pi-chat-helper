@@ -756,6 +756,18 @@ async function stopServer(child) {
 		const resetKeyBody = await resetKeyRes.json();
 		const resetNode = resetKeyBody.trees?.find((t) => t.id === "t1")?.nodes?.find((n) => n.key === "n3");
 		check("覆盖 API：恢复单节点（覆盖删除，底稿不变）", resetKeyRes.status === 200 && resetNode?.parent === "n2" && resetNode?.manual === undefined, JSON.stringify(resetKeyBody).slice(0, 160));
+		const hideRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n2", active: false, hideSubtree: true });
+		const hideBody = await hideRes.json();
+		check(
+			"覆盖 API：连带子树移出",
+			hideRes.status === 200 &&
+				hideBody.trees.find((t) => t.id === "t1")?.nodes.map((n) => n.key).join(",") === "n1" &&
+				hideBody.excluded?.[0]?.subtree === true &&
+				hideBody.excluded?.[0]?.count === 2,
+			JSON.stringify(hideBody.excluded),
+		);
+		const badHideRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n1", active: false, hideSubtree: "yes" });
+		check("覆盖 API：hideSubtree 非布尔 400", badHideRes.status === 400, String(badHideRes.status));
 		const resetAllRes = await overlayReset({ source: "pi", sessionId: "overlay-session" });
 		const resetAllBody = await resetAllRes.json();
 		check("覆盖 API：恢复全部（标题回到底稿）", resetAllRes.status === 200 && resetAllBody.trees.find((t) => t.id === "t2")?.title === "图表", JSON.stringify(resetAllBody.trees?.map((t) => t.title)));

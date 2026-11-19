@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS conv_tree_override (
 	parent_key TEXT,
 	kind TEXT,
 	active INTEGER NOT NULL DEFAULT 1,
+	hide_subtree INTEGER NOT NULL DEFAULT 0,
 	updated_at TEXT NOT NULL,
 	PRIMARY KEY (source, session_id, node_key)
 );
@@ -292,6 +293,9 @@ function ensureSchema(db) {
 	]) {
 		if (!noteCols.has(name)) db.exec(`ALTER TABLE knowledge_note ADD COLUMN ${name} ${ddl}`);
 	}
+	// 主题覆盖：区分「只移出这一轮」与「移出整棵子树」
+	const treeCols = new Set(db.prepare("PRAGMA table_info(conv_tree_override)").all().map((row) => row.name));
+	if (!treeCols.has("hide_subtree")) db.exec("ALTER TABLE conv_tree_override ADD COLUMN hide_subtree INTEGER NOT NULL DEFAULT 0");
 	const existing = metaGet(db, "schema_version");
 	if (existing === null) {
 		metaSet(db, "schema_version", String(STATE_DB_SCHEMA_VERSION));
@@ -963,12 +967,12 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		const sid = normalizeSessionId(sessionId);
 		const nodes = db
 			.prepare(
-				"SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? ORDER BY node_key ASC",
+				"SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, hide_subtree AS hideSubtree, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? ORDER BY node_key ASC",
 			)
 			.all(src, sid)
 			.map((row) => {
 				// NULL = 该字段跟随底稿，读回时省略；只有显式「挂成根」才保留哨兵值
-				const item = { key: row.key, active: Boolean(row.active), updatedAt: row.updatedAt };
+				const item = { key: row.key, active: Boolean(row.active), hideSubtree: Boolean(row.hideSubtree), updatedAt: row.updatedAt };
 				if (row.treeId != null) item.treeId = row.treeId;
 				if (row.parentKey != null) item.parentKey = row.parentKey;
 				if (row.kind != null) item.kind = row.kind;
@@ -986,10 +990,10 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	function getTreeNodeOverride(source, sessionId, key) {
 		assertOpen();
 		const row = db
-			.prepare("SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?")
+			.prepare("SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, hide_subtree AS hideSubtree, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?")
 			.get(normalizeSource(source), normalizeSessionId(sessionId), String(key));
 		if (!row) return null;
-		const item = { key: row.key, active: Boolean(row.active), updatedAt: row.updatedAt };
+		const item = { key: row.key, active: Boolean(row.active), hideSubtree: Boolean(row.hideSubtree), updatedAt: row.updatedAt };
 		if (row.treeId != null) item.treeId = row.treeId;
 		if (row.parentKey != null) item.parentKey = row.parentKey;
 		if (row.kind != null) item.kind = row.kind;
@@ -1013,18 +1017,24 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 			parentKey: Object.prototype.hasOwnProperty.call(patch, "parentKey") ? clean(patch.parentKey, 200) : current?.parentKey ?? null,
 			kind: Object.prototype.hasOwnProperty.call(patch, "kind") ? clean(patch.kind, 20) : current?.kind ?? null,
 			active: Object.prototype.hasOwnProperty.call(patch, "active") ? (patch.active ? 1 : 0) : current ? (current.active ? 1 : 0) : 1,
+			hideSubtree: Object.prototype.hasOwnProperty.call(patch, "hideSubtree") ? (patch.hideSubtree ? 1 : 0) : current?.hideSubtree ? 1 : 0,
 		};
+		if (!next.active) {
+			// keep hideSubtree only when hidden
+		} else {
+			next.hideSubtree = 0;
+		}
 		const timestamp = currentIso(now);
 		if (!next.treeId && !next.parentKey && !next.kind && next.active === 1) {
 			db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?").run(src, sid, key);
 			return null;
 		}
 		db.prepare(
-			`INSERT INTO conv_tree_override (source, session_id, node_key, tree_id, parent_key, kind, active, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO conv_tree_override (source, session_id, node_key, tree_id, parent_key, kind, active, hide_subtree, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(source, session_id, node_key) DO UPDATE SET
-			   tree_id = excluded.tree_id, parent_key = excluded.parent_key, kind = excluded.kind, active = excluded.active, updated_at = excluded.updated_at`,
-		).run(src, sid, String(key), next.treeId, next.parentKey, next.kind, next.active, timestamp);
+			   tree_id = excluded.tree_id, parent_key = excluded.parent_key, kind = excluded.kind, active = excluded.active, hide_subtree = excluded.hide_subtree, updated_at = excluded.updated_at`,
+		).run(src, sid, String(key), next.treeId, next.parentKey, next.kind, next.active, next.hideSubtree, timestamp);
 		return getTreeNodeOverride(src, sid, key);
 	}
 

@@ -332,6 +332,24 @@ function writeLines(file, lines) {
 		check("覆盖层：清空整个会话", clearedAll.nodes === 1 && clearedAll.meta === 1 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0 && state.getTreeOverrides("pi", "overlay-session").meta.length === 0);
 	}
 
+	// ---- 主题树覆盖：只移出 / 连带子树（hideSubtree）----
+	{
+		state.replaceTopicTrees("pi", "hide-session", {
+			version: "rules-v2",
+			trees: [{ id: "h1", title: "隐藏测试", rootKey: "a", nodes: [
+				{ key: "a", qIndex: 0, kind: "root", label: "A", score: 0 },
+				{ key: "b", qIndex: 1, kind: "chain", parent: "a", label: "B", score: 0.5 },
+			] }],
+		});
+		const hide = state.setTreeNodeOverride("pi", "hide-session", "a", { active: false, hideSubtree: true });
+		check("覆盖层：记录连带子树标记", hide.active === false && hide.hideSubtree === true, JSON.stringify(hide));
+		check("覆盖层：读回连带子树标记", state.getTreeOverrides("pi", "hide-session").nodes[0].hideSubtree === true);
+		const show = state.setTreeNodeOverride("pi", "hide-session", "a", { active: true });
+		check("覆盖层：恢复可见且无其它字段时删除覆盖行", show === null && state.getTreeOverrides("pi", "hide-session").nodes.length === 0);
+		const kindOnly = state.setTreeNodeOverride("pi", "hide-session", "b", { kind: "branch" });
+		check("覆盖层：只改 kind 不误带 hideSubtree", kindOnly.hideSubtree === false && kindOnly.kind === "branch" && kindOnly.active === true);
+	}
+
 	state.close();
 	check("close：重复调用安全", (() => {
 		state.close();

@@ -55,6 +55,7 @@ export function validateNodeOverride(base, patch) {
 		return { ok: false, reason: "bad-tree" };
 	}
 	if (hasOwn(patch, "active") && typeof patch.active !== "boolean") return { ok: false, reason: "bad-active" };
+	if (hasOwn(patch, "hideSubtree") && typeof patch.hideSubtree !== "boolean") return { ok: false, reason: "bad-hide-subtree" };
 	return { ok: true };
 }
 
@@ -155,11 +156,29 @@ export function applyTreeOverrides(base, overrides = {}) {
 		node.manual = manual;
 	}
 
-	// active=false：只移出这一轮；它的子节点上挂到最近的未移除祖先（或成为根），
-	// 避免「隐藏中间一轮」把后面整段讨论一起带走。
+	// active=false：hideSubtree=true 连后代一起移出；否则只移出这一轮，
+	// 它的子节点上挂到最近的未移除祖先（或成为根），避免误伤后面的讨论。
+	const childMap = new Map();
+	for (const node of virtual.values()) {
+		if (!node.parent || !virtual.has(node.parent)) continue;
+		if (!childMap.has(node.parent)) childMap.set(node.parent, []);
+		childMap.get(node.parent).push(node.key);
+	}
+	const subtreeKeys = (key) => {
+		const keys = [];
+		const stack = [key];
+		while (stack.length) {
+			const current = stack.pop();
+			keys.push(current);
+			for (const child of childMap.get(current) ?? []) stack.push(child);
+		}
+		return keys;
+	};
 	const removed = new Set();
 	for (const [key, override] of overrideByKey) {
-		if (override.active === false) removed.add(key);
+		if (override.active !== false) continue;
+		if (override.hideSubtree) for (const item of subtreeKeys(key)) removed.add(item);
+		else removed.add(key);
 	}
 	for (const node of virtual.values()) {
 		if (removed.has(node.key)) continue;
@@ -234,7 +253,17 @@ export function applyTreeOverrides(base, overrides = {}) {
 		if (override.active !== false) continue;
 		const node = virtual.get(key);
 		if (!node) continue;
-		excluded.push({ key, qIndex: node.qIndex, label: node.label, treeId: node.treeId, manual: true });
+		const tree = output.find((item) => item.id === node.treeId) ?? treesIn.find((item) => item.id === node.treeId) ?? null;
+		excluded.push({
+			key,
+			qIndex: node.qIndex,
+			label: node.label,
+			treeId: node.treeId,
+			treeTitle: tree?.title ?? "",
+			subtree: override.hideSubtree === true,
+			count: override.hideSubtree ? subtreeKeys(key).length : 1,
+			manual: true,
+		});
 	}
 	excluded.sort((a, b) => a.qIndex - b.qIndex || String(a.key).localeCompare(String(b.key)));
 

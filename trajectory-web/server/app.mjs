@@ -810,7 +810,7 @@ export function createTrajectoryServer(options) {
 						return;
 					}
 					const patch = {};
-					for (const field of ["parentKey", "treeId", "kind", "active"]) {
+					for (const field of ["parentKey", "treeId", "kind", "active", "hideSubtree"]) {
 						if (Object.prototype.hasOwnProperty.call(body, field)) patch[field] = body[field];
 					}
 					const allowed = new Set(["source", "sessionId", "session", "key", ...Object.keys(patch)]);

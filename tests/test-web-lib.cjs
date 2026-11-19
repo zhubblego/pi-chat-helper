@@ -870,8 +870,14 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("不参与主题") &&
 			appSource.includes("恢复此节点的自动位置") &&
 			appSource.includes("手动调整 ${state.treesOverrideCount} 处 · 恢复自动") &&
-			appSource.includes("function openExcludedMenu(") &&
-			appSource.includes("已移出 ${state.treesExcluded.length} 轮") &&
+			appSource.includes("function openTreeArchive(") &&
+			appSource.includes("function renderTreeArchive(") &&
+			appSource.includes('e.target.closest("button[data-archive]")') &&
+			appSource.includes('ctx.view === "exclude"') &&
+			appSource.includes("只隐藏这一轮") &&
+			appSource.includes("隐藏这一轮及后续讨论") &&
+			appSource.includes("hideSubtree: true") &&
+			!appSource.includes("openExcludedMenu") &&
 			appSource.includes('ctx.view === "target"') &&
 			appSource.includes("作为该主题的根") &&
 			!appSource.includes("新建主题（以此轮为根）") &&
