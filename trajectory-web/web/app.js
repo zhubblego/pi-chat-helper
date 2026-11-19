@@ -90,6 +90,7 @@ const state = {
 	treesStale: false,
 	treesOverrideCount: 0,
 	treesStaleOverrides: 0,
+	treesExcluded: [],
 	treeMenu: null,
 	treeError: "",
 	splitJob: null,
@@ -1143,10 +1144,12 @@ async function loadTrees(force = false) {
 		state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
 		state.treesOverrideCount = Number(data?.overrideCount?.nodes) || 0;
 		state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
+		state.treesExcluded = Array.isArray(data?.excluded) ? data.excluded : [];
 	} catch {
 		state.trees = [];
 		state.treesOverrideCount = 0;
 		state.treesStaleOverrides = 0;
+		state.treesExcluded = [];
 	}
 	state.treesAt = Date.now();
 	// 当前主题被重新拆分后可能已不存在
@@ -1880,6 +1883,7 @@ function applyTreePayload(data) {
 	state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
 	state.treesOverrideCount = Number(data?.overrideCount?.nodes) || 0;
 	state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
+	state.treesExcluded = Array.isArray(data?.excluded) ? data.excluded : [];
 	state.treesAt = Date.now();
 	state.treeError = "";
 	if (state.treeId && !state.trees.some((tree) => tree.id === state.treeId)) {
@@ -1977,14 +1981,27 @@ function openTreeResetConfirm() {
 	overlay.querySelector(".kb-btn.is-danger-solid")?.focus();
 }
 
-/** 右键菜单：节点操作分两态（root / 选父 / 选树），避免嵌套子菜单的悬停问题。 */
+/** 定位并挂载右键菜单（fixed；靠近边缘时回收到视口内）。 */
+function placeTreeMenu(menu, ctx) {
+	menu.addEventListener("click", (event) => event.stopPropagation());
+	document.body.append(menu);
+	menu.style.left = `${Math.max(8, Math.min(ctx.x, window.innerWidth - menu.offsetWidth - 8))}px`;
+	menu.style.top = `${Math.max(8, Math.min(ctx.y, window.innerHeight - menu.offsetHeight - 8))}px`;
+	menu.querySelector(".menu-item")?.focus();
+}
+
+/** 「已移出」列表：给被隐藏的轮次一个恢复入口（节点已不在图上，不能靠右键）。 */
+function openExcludedMenu(anchor) {
+	const rect = anchor.getBoundingClientRect();
+	state.treeMenu = { kind: "excluded", x: rect.left, y: rect.bottom + 4, view: "root" };
+	renderTreeMenu();
+}
+
+/** 右键菜单：节点操作分多态（root / 选父 / 选目标主题 / 选目标节点），避免嵌套子菜单的悬停问题。 */
 function renderTreeMenu() {
 	const ctx = state.treeMenu;
 	if (!ctx) return;
 	closeTreeMenu();
-	state.treeMenu = ctx;
-	const tree = state.trees.find((item) => item.id === ctx.treeId);
-	if (!tree) return;
 	const menu = h("div", { class: "menu session-menu tree-menu", role: "menu" });
 	const item = (label, onClick, options = {}) =>
 		h(
@@ -1992,6 +2009,29 @@ function renderTreeMenu() {
 			{ class: "menu-item", type: "button", role: "menuitem", disabled: options.disabled === true, onclick: onClick },
 			h("span", { class: "menu-item-label", text: label }),
 		);
+
+	if (ctx.kind === "excluded") {
+		state.treeMenu = ctx;
+		menu.append(
+			h("div", { class: "menu-label", text: "已移出的轮次" }),
+			...state.treesExcluded.map((entry) =>
+				item(`第 ${entry.qIndex + 1} 轮 · ${(entry.label || "").slice(0, 26)}`, () => {
+					closeTreeMenu();
+					void treeResetNode(entry.key);
+				}),
+			),
+		);
+		if (!state.treesExcluded.length) menu.append(item("没有已移出的轮次", () => {}, { disabled: true }));
+		placeTreeMenu(menu, ctx);
+		return;
+	}
+
+	state.treeMenu = ctx;
+	const tree = state.trees.find((entry) => entry.id === ctx.treeId);
+	if (!tree) {
+		state.treeMenu = null;
+		return;
+	}
 	const back = () => {
 		ctx.view = "root";
 		renderTreeMenu();
@@ -2011,7 +2051,10 @@ function renderTreeMenu() {
 		);
 	} else {
 		const node = (tree.nodes ?? []).find((entry) => entry.key === ctx.nodeKey);
-		if (!node) return;
+		if (!node) {
+			state.treeMenu = null;
+			return;
+		}
 		if (ctx.view === "parent") {
 			const candidates = (tree.nodes ?? [])
 				.filter((entry) => entry.qIndex < node.qIndex)
@@ -2032,14 +2075,39 @@ function renderTreeMenu() {
 			menu.append(
 				h("div", { class: "menu-label", text: `移动第 ${node.qIndex + 1} 轮` }),
 				item("← 返回", back),
-				item("新建主题（以此轮为根）", () => {
-					closeTreeMenu();
-					void treePatchNode(node.key, { treeId: "__new__" });
-				}),
 				...others.map((entry) =>
 					item(`移到「${entry.title.slice(0, 24)}」`, () => {
+						ctx.view = "target";
+						ctx.targetTreeId = entry.id;
+						renderTreeMenu();
+					}),
+				),
+			);
+			if (!others.length) menu.append(item("没有其它主题", () => {}, { disabled: true }));
+		} else if (ctx.view === "target") {
+			const target = state.trees.find((entry) => entry.id === ctx.targetTreeId);
+			if (!target) {
+				ctx.view = "tree";
+				renderTreeMenu();
+				return;
+			}
+			const candidates = (target.nodes ?? [])
+				.filter((entry) => entry.qIndex < node.qIndex)
+				.sort((a, b) => Math.abs(a.qIndex - node.qIndex) - Math.abs(b.qIndex - node.qIndex));
+			menu.append(
+				h("div", { class: "menu-label", text: `移入「${target.title.slice(0, 22)}」之后` }),
+				item("← 返回主题列表", () => {
+					ctx.view = "tree";
+					renderTreeMenu();
+				}),
+				item("作为该主题的根", () => {
+					closeTreeMenu();
+					void treePatchNode(node.key, { treeId: target.id, parentKey: null });
+				}),
+				...candidates.slice(0, 30).map((entry) =>
+					item(`挂到第 ${entry.qIndex + 1} 轮 · ${(entry.label || "").slice(0, 24)}`, () => {
 						closeTreeMenu();
-						void treePatchNode(node.key, { treeId: entry.id });
+						void treePatchNode(node.key, { treeId: target.id, parentKey: entry.key });
 					}),
 				),
 			);
@@ -2073,11 +2141,7 @@ function renderTreeMenu() {
 		}
 	}
 
-	menu.addEventListener("click", (event) => event.stopPropagation());
-	document.body.append(menu);
-	menu.style.left = `${Math.max(8, Math.min(ctx.x, window.innerWidth - menu.offsetWidth - 8))}px`;
-	menu.style.top = `${Math.max(8, Math.min(ctx.y, window.innerHeight - menu.offsetHeight - 8))}px`;
-	menu.querySelector(".menu-item")?.focus();
+	placeTreeMenu(menu, ctx);
 }
 
 /** 主题总览：整页树图（每条泳道一棵树，按轮次对齐），悬停看节点、点击进主题。 */
@@ -2089,7 +2153,19 @@ function renderTopicOverview() {
 				"div",
 				{ class: "empty" },
 				h("div", { text: "还没有主题" }),
-				h("div", { class: "muted", text: "点工具栏「拆分」按提问主题切分这条会话" }),
+				h("div", { class: "muted", text: state.treesExcluded.length ? "当前没有可见轮次，可先从已移出列表恢复" : "点工具栏「拆分」按提问主题切分这条会话" }),
+				state.treesExcluded.length
+					? h(
+							"button",
+							{
+								class: "tree-manual-btn tree-excluded-btn",
+								type: "button",
+								title: "查看并恢复被移出主题的轮次",
+								onclick: (event) => openExcludedMenu(event.currentTarget),
+							},
+							`已移出 ${state.treesExcluded.length} 轮`,
+						)
+					: null,
 			),
 		);
 		return;
@@ -2183,6 +2259,18 @@ function renderTopicOverview() {
 						"button",
 						{ class: "tree-manual-btn", type: "button", title: "清除本会话的全部人工调整", onclick: openTreeResetConfirm },
 						`手动调整 ${state.treesOverrideCount} 处 · 恢复自动`,
+					)
+				: null,
+			state.treesExcluded.length
+				? h(
+						"button",
+						{
+							class: "tree-manual-btn tree-excluded-btn",
+							type: "button",
+							title: "查看并恢复被移出主题的轮次",
+							onclick: (event) => openExcludedMenu(event.currentTarget),
+						},
+						`已移出 ${state.treesExcluded.length} 轮`,
 					)
 				: null,
 			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,

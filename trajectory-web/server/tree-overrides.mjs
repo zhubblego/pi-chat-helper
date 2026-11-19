@@ -7,6 +7,9 @@
 
 const MANUAL_KINDS = new Set(["chain", "branch"]);
 
+/** 显式「挂成根」的哨兵值：DB 里 NULL 表示「跟随底稿」，二者必须区分。 */
+export const ROOT_PARENT = "__root__";
+
 function hasOwn(object, key) {
 	return Object.prototype.hasOwnProperty.call(object, key);
 }
@@ -76,7 +79,7 @@ export function applyTreeOverrides(base, overrides = {}) {
 	};
 
 	if (!nodeOverrides.length && !metaOverrides.length) {
-		return { ...base, trees: treesIn, staleOverrides: stale };
+		return { ...base, trees: treesIn, staleOverrides: stale, excluded: [] };
 	}
 
 	const virtual = new Map();
@@ -115,7 +118,7 @@ export function applyTreeOverrides(base, overrides = {}) {
 	const ordered = [...virtual.values()].sort((a, b) => a.qIndex - b.qIndex || String(a.key).localeCompare(String(b.key)));
 	for (const node of ordered) {
 		const override = overrideByKey.get(node.key) ?? null;
-		let parent = override && hasOwn(override, "parentKey") ? override.parentKey : node.parent;
+		let parent = override && hasOwn(override, "parentKey") ? (override.parentKey === ROOT_PARENT ? null : override.parentKey) : node.parent;
 		if (parent != null) {
 			const parentNode = virtual.get(parent);
 			const valid = parentNode && parentNode !== node && parentNode.qIndex < node.qIndex;
@@ -152,23 +155,22 @@ export function applyTreeOverrides(base, overrides = {}) {
 		node.manual = manual;
 	}
 
-	// active=false：连同整棵子树移出主题
-	const children = new Map();
-	for (const node of virtual.values()) {
-		if (!node.parent) continue;
-		if (!children.has(node.parent)) children.set(node.parent, []);
-		children.get(node.parent).push(node.key);
-	}
+	// active=false：只移出这一轮；它的子节点上挂到最近的未移除祖先（或成为根），
+	// 避免「隐藏中间一轮」把后面整段讨论一起带走。
 	const removed = new Set();
 	for (const [key, override] of overrideByKey) {
-		if (override.active !== false) continue;
-		const stack = [key];
-		while (stack.length) {
-			const current = stack.pop();
-			if (removed.has(current)) continue;
-			removed.add(current);
-			for (const child of children.get(current) ?? []) stack.push(child);
+		if (override.active === false) removed.add(key);
+	}
+	for (const node of virtual.values()) {
+		if (removed.has(node.key)) continue;
+		let parent = node.parent;
+		const seen = new Set();
+		while (parent && removed.has(parent) && !seen.has(parent)) {
+			seen.add(parent);
+			parent = virtual.get(parent)?.parent ?? null;
 		}
+		if (parent && virtual.get(parent).treeId !== node.treeId) parent = null;
+		node.parent = parent;
 	}
 
 	const metaByTree = new Map();
@@ -227,5 +229,14 @@ export function applyTreeOverrides(base, overrides = {}) {
 	const extra = [...virtual.values()].filter((node) => !removed.has(node.key) && !emitted.has(node.treeId)).sort((a, b) => a.qIndex - b.qIndex);
 	for (const node of extra) emit(node.treeId);
 
-	return { ...base, trees: output, staleOverrides: stale };
+	const excluded = [];
+	for (const [key, override] of overrideByKey) {
+		if (override.active !== false) continue;
+		const node = virtual.get(key);
+		if (!node) continue;
+		excluded.push({ key, qIndex: node.qIndex, label: node.label, treeId: node.treeId, manual: true });
+	}
+	excluded.sort((a, b) => a.qIndex - b.qIndex || String(a.key).localeCompare(String(b.key)));
+
+	return { ...base, trees: output, staleOverrides: stale, excluded };
 }

@@ -37,7 +37,7 @@ import { listSessions, findSession, dropSessionCache, DEFAULT_SESSIONS_ROOT, LIV
 import { listCodexSessions, readCodexSession, readGuardianApproval, DEFAULT_CODEX_ROOT } from "./codex.mjs";
 import { scanToolOrigins } from "./tool-origins.mjs";
 import { splitTopicTrees, TOPIC_TREE_VERSION } from "./topic-tree.mjs";
-import { applyTreeOverrides, validateNodeOverride } from "./tree-overrides.mjs";
+import { applyTreeOverrides, validateNodeOverride, ROOT_PARENT } from "./tree-overrides.mjs";
 
 /** 主题拆分任务（只在内存；取消即丢弃，成功才在一个事务里落库）。 */
 const treeJobs = new Map();
@@ -828,6 +828,8 @@ export function createTrajectoryServer(options) {
 						sendJson(res, 400, { error: `人工调整不合法：${checked.reason}`, reason: checked.reason });
 						return;
 					}
+					// 显式 parentKey:null = 挂成根；DB 的 NULL 表示跟随底稿，需用哨兵区分
+					if (Object.prototype.hasOwnProperty.call(patch, "parentKey") && patch.parentKey == null) patch.parentKey = ROOT_PARENT;
 					const stored = stateDb.setTreeNodeOverride(sourceId, sessionId, key, patch);
 					sendJson(res, 200, { ok: true, override: stored, ...topicTreePayload(sourceId, sessionId) });
 				} catch (err) {

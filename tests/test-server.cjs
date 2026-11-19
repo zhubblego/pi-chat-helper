@@ -745,6 +745,10 @@ async function stopServer(child) {
 		const newTreeRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n3", treeId: "__new__" });
 		const newTreeBody = await newTreeRes.json();
 		check("覆盖 API：拆分为新树", newTreeRes.status === 200 && newTreeBody.trees.some((t) => t.id.startsWith("manual-") && t.manual === true), JSON.stringify(newTreeBody.trees?.map((t) => t.id)));
+		const asRootRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n3", treeId: "t2", parentKey: null });
+		const asRootBody = await asRootRes.json();
+		const rootNode = asRootBody.trees?.find((t) => t.id === "t2")?.nodes?.find((n) => n.key === "n3");
+		check("覆盖 API：显式 parentKey:null 挂成根", asRootRes.status === 200 && rootNode?.parent === null && rootNode?.manual === true, JSON.stringify(rootNode));
 		const metaRes = await overlayPatch("meta", { source: "pi", sessionId: "overlay-session", treeId: "t2", title: "图表性能" });
 		const metaBody = await metaRes.json();
 		check("覆盖 API：重命名主题", metaRes.status === 200 && metaBody.trees.find((t) => t.id === "t2")?.title === "图表性能");

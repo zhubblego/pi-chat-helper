@@ -966,7 +966,14 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 				"SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? ORDER BY node_key ASC",
 			)
 			.all(src, sid)
-			.map((row) => ({ key: row.key, treeId: row.treeId ?? null, parentKey: row.parentKey ?? null, kind: row.kind ?? null, active: Boolean(row.active), updatedAt: row.updatedAt }));
+			.map((row) => {
+				// NULL = 该字段跟随底稿，读回时省略；只有显式「挂成根」才保留哨兵值
+				const item = { key: row.key, active: Boolean(row.active), updatedAt: row.updatedAt };
+				if (row.treeId != null) item.treeId = row.treeId;
+				if (row.parentKey != null) item.parentKey = row.parentKey;
+				if (row.kind != null) item.kind = row.kind;
+				return item;
+			});
 		const meta = db
 			.prepare(
 				"SELECT tree_id AS treeId, title, manual, hidden, updated_at AS updatedAt FROM conv_tree_meta_override WHERE source = ? AND session_id = ? ORDER BY tree_id ASC",
@@ -981,7 +988,12 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		const row = db
 			.prepare("SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?")
 			.get(normalizeSource(source), normalizeSessionId(sessionId), String(key));
-		return row ? { key: row.key, treeId: row.treeId ?? null, parentKey: row.parentKey ?? null, kind: row.kind ?? null, active: Boolean(row.active), updatedAt: row.updatedAt } : null;
+		if (!row) return null;
+		const item = { key: row.key, active: Boolean(row.active), updatedAt: row.updatedAt };
+		if (row.treeId != null) item.treeId = row.treeId;
+		if (row.parentKey != null) item.parentKey = row.parentKey;
+		if (row.kind != null) item.kind = row.kind;
+		return item;
 	}
 
 	/** 写/改一条节点覆盖（只更新传入的字段；全部清空后删除行）。 */

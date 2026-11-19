@@ -1,6 +1,6 @@
 // 主题树覆盖层：空覆盖不变 / 改父 / 移树 / 拆新树 / 隐藏 / 子树移出 / 校验与 stale
 (async () => {
-	const { applyTreeOverrides, validateNodeOverride } = await import("../trajectory-web/server/tree-overrides.mjs");
+	const { applyTreeOverrides, validateNodeOverride, ROOT_PARENT } = await import("../trajectory-web/server/tree-overrides.mjs");
 	let failed = 0;
 	const check = (label, cond, extra = "") => {
 		console.log(cond ? "PASS" : "FAIL", label, cond ? "" : extra);
@@ -53,11 +53,20 @@
 	check("拆新树：原树只剩根", split.trees.find((t) => t.id === "t1").nodes.length === 1);
 
 	const removed = applyTreeOverrides(base, { nodes: [{ key: "n2", active: false }] });
-	check("移出主题：整棵子树移除", removed.trees[0].nodes.map((n) => n.key).join(",") === "n1");
+	const removedNodes = removed.trees[0].nodes;
+	check("移出主题：只移除这一轮，子节点保留", removedNodes.map((n) => n.key).join(",") === "n1,n3,n4", JSON.stringify(removedNodes.map((n) => n.key)));
+	check("移出主题：子节点上挂到最近的祖先", removedNodes.find((n) => n.key === "n3").parent === "n1" && removedNodes.find((n) => n.key === "n4").parent === "n1");
+	check("移出主题：excluded 带原始轮次信息", removed.excluded.length === 1 && removed.excluded[0].key === "n2" && removed.excluded[0].qIndex === 1);
 	check("移出主题：其它树不受影响", removed.trees.some((t) => t.id === "t2"));
+	const removedLeaf = applyTreeOverrides(base, { nodes: [{ key: "n3", active: false }] });
+	check("移出主题：叶子节点直接消失", removedLeaf.trees[0].nodes.map((n) => n.key).join(",") === "n1,n2,n4");
+	check("移出主题：无子节点时 excluded 仍记录", removedLeaf.excluded.length === 1 && removedLeaf.excluded[0].key === "n3");
 
 	const chainToBranch = applyTreeOverrides(base, { nodes: [{ key: "n3", kind: "branch" }] });
 	check("kind 覆盖：chain → branch", chainToBranch.trees[0].nodes.find((n) => n.key === "n3").kind === "branch");
+	check("kind 覆盖：不误清父节点（DB 省略空字段）", chainToBranch.trees[0].nodes.find((n) => n.key === "n3").parent === "n2");
+	const asRoot = applyTreeOverrides(base, { nodes: [{ key: "n3", parentKey: ROOT_PARENT }] });
+	check("显式挂成根：parentKey 哨兵 → parent=null", asRoot.trees[0].nodes.find((n) => n.key === "n3").parent === null);
 
 	const hidden = applyTreeOverrides(base, { meta: [{ treeId: "t2", hidden: true }] });
 	check("隐藏树：只剩 t1", hidden.trees.length === 1 && hidden.trees[0].id === "t1");
