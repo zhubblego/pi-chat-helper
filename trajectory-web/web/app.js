@@ -1806,7 +1806,6 @@ function treeCanvas(tree) {
 		g.dataset.key = node.key;
 		g.dataset.parent = node.parent ?? "";
 		g.dataset.branchRoot = colorRoot.get(node.key) ?? "";
-		g.dataset.parentRound = node.parent && byKey.get(node.parent) ? String(byKey.get(node.parent).qIndex) : "";
 		const children = childrenOf.get(node.key)?.length ?? 0;
 		g.dataset.children = String(children);
 		const color = colorFor(node);
@@ -1821,10 +1820,7 @@ function treeCanvas(tree) {
 		dot.setAttribute("r", children ? "7" : "5.2");
 		dot.setAttribute("class", node.kind === "branch" ? "tree-node has-link" : "tree-node");
 		if (color) dot.style.fill = color;
-		const title = document.createElementNS(NS, "title");
-		const parentQ = node.parent && byKey.get(node.parent) ? byKey.get(node.parent).qIndex + 1 : null;
-		title.textContent = `第 ${node.qIndex + 1} 轮${parentQ ? ` · 关联第 ${parentQ} 轮` : ""}：${node.label ?? ""}${node.manual ? "（手动调整）" : ""}`;
-		g.append(hit, dot, title);
+		g.append(hit, dot);
 		if (children) {
 			const toggle = document.createElementNS(NS, "text");
 			toggle.setAttribute("x", String(x(node.qIndex)));
@@ -2003,7 +1999,6 @@ function renderTreeMenu() {
 
 	if (!ctx.nodeKey) {
 		menu.append(
-			h("div", { class: "menu-label", text: tree.title.slice(0, 32) }),
 			item("恢复此主题的人工调整", async () => {
 				closeTreeMenu();
 				try {
@@ -2017,7 +2012,6 @@ function renderTreeMenu() {
 	} else {
 		const node = (tree.nodes ?? []).find((entry) => entry.key === ctx.nodeKey);
 		if (!node) return;
-		const nodeLabel = node.label || `第 ${node.qIndex + 1} 轮`;
 		if (ctx.view === "parent") {
 			const candidates = (tree.nodes ?? [])
 				.filter((entry) => entry.qIndex < node.qIndex)
@@ -2051,7 +2045,6 @@ function renderTreeMenu() {
 			);
 		} else {
 			menu.append(
-				h("div", { class: "menu-label", text: `${nodeLabel.slice(0, 30)}` }),
 				item("挂到…", () => {
 					ctx.view = "parent";
 					renderTreeMenu();
@@ -2068,10 +2061,14 @@ function renderTreeMenu() {
 					closeTreeMenu();
 					void treePatchNode(node.key, { active: false });
 				}),
-				node.manual ? item("恢复此节点的自动位置", () => {
-					closeTreeMenu();
-					void treeResetNode(node.key);
-				}) : null,
+				...(node.manual
+					? [
+							item("恢复此节点的自动位置", () => {
+								closeTreeMenu();
+								void treeResetNode(node.key);
+							}),
+						]
+					: []),
 			);
 		}
 	}
@@ -2202,8 +2199,8 @@ function renderTopicOverview() {
 		const round = Number(group.dataset.round) + 1;
 		const q = (state.data?.questions ?? []).find((item) => item.index === Number(group.dataset.round));
 		const text = q?.summary ?? "";
-		const parentRound = group.dataset.parentRound ? ` · 关联第 ${Number(group.dataset.parentRound) + 1} 轮` : "";
-		tip.textContent = `第 ${round} 轮${parentRound}${text ? ` · ${text}` : ""}`;
+		const manual = group.dataset.manual === "1" ? " · 手动调整" : "";
+		tip.textContent = `第 ${round} 轮${manual}${text ? ` · ${text}` : ""}`;
 		tip.hidden = false;
 		const rect = graph.getBoundingClientRect();
 		tip.style.left = `${Math.min(event.clientX - rect.left + 12, rect.width - 260)}px`;
