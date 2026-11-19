@@ -834,7 +834,9 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-edge.is-branch") &&
 			styleSource.includes(".tree-band") &&
 			styleSource.includes(".tree-tip") &&
-			appSource.includes("enterTree(nodeGroup.dataset.tree, Number(nodeGroup.dataset.round))") &&
+			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round))") &&
+			appSource.includes("function focusTreeBranch(") &&
+			styleSource.includes(".tree-canvas.is-focusing") &&
 			styleSource.includes(".question.is-flash") &&
 			!appSource.includes("pi-subagents"),
 	);

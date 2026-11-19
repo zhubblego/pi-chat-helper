@@ -1639,10 +1639,11 @@ function renderEvent(ev, terms = [], cropped = false) {
 	);
 }
 
-/** 主题图：一棵树一条泳道，节点＝轮次；悬停看详情，点击进入该主题。 */
-const TREE_STEP = 14; // 每轮横向像素
-const TREE_LANE_H = 12;
+/** 主题图：一棵树一条泳道，节点＝轮次；分支按颜色区分，可高亮整条分支。 */
+const TREE_STEP = 16; // 每轮横向像素
+const TREE_LANE_H = 13;
 const TREE_LANES = 5;
+const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
 function treeCanvas(tree) {
 	const NS = "http://www.w3.org/2000/svg";
@@ -1658,11 +1659,26 @@ function treeCanvas(tree) {
 		return lanes.get(node.key);
 	};
 	for (const node of nodes) laneOf(node);
+
+	// 每条分支一个颜色：分支根 + 其下所有后代继承同一根
+	const branchRoot = new Map();
+	const colorOf = new Map();
+	for (const node of nodes) {
+		const parent = node.parent ? byKey.get(node.parent) : null;
+		const root = node.kind === "branch" ? node.key : parent ? (branchRoot.get(parent.key) ?? null) : null;
+		branchRoot.set(node.key, root);
+		if (root && !colorOf.has(root)) colorOf.set(root, BRANCH_COLORS[colorOf.size % BRANCH_COLORS.length]);
+	}
+	const colorFor = (node) => {
+		const root = branchRoot.get(node.key);
+		return root ? colorOf.get(root) ?? null : null;
+	};
+
 	const maxQ = Math.max(0, ...nodes.map((node) => node.qIndex));
-	const W = 24 + (maxQ + 1) * TREE_STEP;
-	const H = 12 + TREE_LANES * TREE_LANE_H;
-	const x = (qIndex) => 12 + qIndex * TREE_STEP;
-	const y = (lane) => 10 + lane * TREE_LANE_H;
+	const W = 28 + (maxQ + 1) * TREE_STEP;
+	const H = 14 + TREE_LANES * TREE_LANE_H;
+	const x = (qIndex) => 14 + qIndex * TREE_STEP;
+	const y = (lane) => 12 + lane * TREE_LANE_H;
 	const svg = document.createElementNS(NS, "svg");
 	svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
 	svg.setAttribute("width", String(W));
@@ -1681,6 +1697,11 @@ function treeCanvas(tree) {
 		const mid = (x1 + x2) / 2;
 		path.setAttribute("d", node.kind === "branch" ? `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}` : `M${x1} ${y1}L${x2} ${y2}`);
 		path.setAttribute("class", node.kind === "branch" ? "tree-edge is-branch" : "tree-edge");
+		path.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		path.dataset.from = parent.key;
+		path.dataset.to = node.key;
+		const color = colorFor(node);
+		if (color) path.style.stroke = color;
 		svg.append(path);
 	}
 	for (const node of nodes) {
@@ -1689,22 +1710,40 @@ function treeCanvas(tree) {
 		g.dataset.tree = tree.id;
 		g.dataset.round = String(node.qIndex);
 		g.dataset.kind = node.kind;
+		g.dataset.key = node.key;
+		g.dataset.parent = node.parent ?? "";
+		g.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		const color = colorFor(node);
 		const hit = document.createElementNS(NS, "circle");
 		hit.setAttribute("cx", String(x(node.qIndex)));
 		hit.setAttribute("cy", String(y(laneOf(node))));
-		hit.setAttribute("r", "8");
+		hit.setAttribute("r", "10");
 		hit.setAttribute("class", "tree-node-hit");
 		const dot = document.createElementNS(NS, "circle");
 		dot.setAttribute("cx", String(x(node.qIndex)));
 		dot.setAttribute("cy", String(y(laneOf(node))));
-		dot.setAttribute("r", node.kind === "branch" ? "3" : "3.6");
+		dot.setAttribute("r", node.kind === "branch" ? "4.6" : "5.2");
 		dot.setAttribute("class", node.kind === "branch" ? "tree-node is-branch" : "tree-node");
+		if (color) dot.style.fill = color;
 		const title = document.createElementNS(NS, "title");
 		title.textContent = `第 ${node.qIndex + 1} 轮${node.kind === "branch" ? " · 分支" : ""}：${node.label ?? ""}`;
 		g.append(hit, dot, title);
 		svg.append(g);
 	}
 	return svg;
+}
+
+/** 高亮一条分支（分支根及其所有后代），其余淡出；传空则清除。 */
+function focusTreeBranch(canvas, branchKey) {
+	canvas.classList.toggle("is-focusing", Boolean(branchKey));
+	for (const group of canvas.querySelectorAll(".tree-node-group")) {
+		const root = group.dataset.branchRoot;
+		group.classList.toggle("is-in-branch", Boolean(branchKey) && root === branchKey);
+	}
+	for (const edge of canvas.querySelectorAll(".tree-edge")) {
+		const root = edge.dataset.branchRoot;
+		edge.classList.toggle("is-in-branch", Boolean(branchKey) && root === branchKey);
+	}
 }
 
 /** 主题总览：整页树图（每条泳道一棵树，按轮次对齐），悬停看节点、点击进主题。 */
@@ -1762,14 +1801,36 @@ function renderTopicOverview() {
 					branches ? h("span", { text: `${branches} 个分支` }) : null,
 				),
 			),
-			h("div", { class: "tree-band-canvas" }, treeCanvas(tree)),
+			h("div", { class: "tree-band-canvas" }, (() => {
+				const canvas = treeCanvas(tree);
+				const pinned = { key: "" };
+				canvas.addEventListener("mouseover", (event) => {
+					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+					if (group) focusTreeBranch(canvas, group.dataset.branchRoot || "");
+				});
+				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, pinned.key));
+				canvas.addEventListener("click", (event) => {
+					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+					if (!group) return;
+					event.stopPropagation();
+					const root = group.dataset.branchRoot || "";
+					// 主干节点直接进主题；分支节点第一次点高亮整条分支，再点同一分支才进入
+					if (!root || pinned.key === root) {
+						enterTree(group.dataset.tree, Number(group.dataset.round));
+						return;
+					}
+					pinned.key = root;
+					focusTreeBranch(canvas, root);
+				});
+				return canvas;
+			})()),
 		);
 	});
 
 	const graph = h(
 		"div",
 		{ class: "tree-graph" },
-		h("div", { class: "tree-graph-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` }), h("span", { class: "muted tree-graph-hint", text: "悬停节点看轮次，点击进入主题" })),
+		h("div", { class: "tree-graph-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` }), h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点分支节点先高亮、再点进入；主干节点直接进入" })),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
 	mainInner.replaceChildren(graph);
@@ -1802,11 +1863,7 @@ function renderTopicOverview() {
 	graph.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
 		const bandHead = target?.closest(".tree-band-head");
-		const nodeGroup = target?.closest(".tree-node-group");
-		if (nodeGroup) {
-			enterTree(nodeGroup.dataset.tree, Number(nodeGroup.dataset.round));
-			return;
-		}
+		if (target?.closest(".tree-node-group")) return; // 节点点击由各泳道 canvas 处理（高亮/二次进入）
 		if (bandHead) enterTree(bandHead.dataset.bandHead);
 	});
 }

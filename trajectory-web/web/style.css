@@ -3612,7 +3612,26 @@ body[data-ds-dark-theme] .tree-node.is-branch {
 
 .tree-node-group:hover .tree-node {
 	fill: var(--dsw-alias-state-business-primary);
-	r: 4.6;
+	r: 6;
+}
+
+/* 分支高亮：其余节点/连线淡出，当前分支加粗 */
+.tree-canvas.is-focusing .tree-node-group:not(.is-in-branch) {
+	opacity: 0.18;
+}
+
+.tree-canvas.is-focusing .tree-edge:not(.is-in-branch) {
+	opacity: 0.12;
+}
+
+.tree-canvas.is-focusing .tree-node-group.is-in-branch .tree-node {
+	stroke: var(--dsw-alias-bg-base);
+	stroke-width: 2;
+}
+
+.tree-canvas.is-focusing .tree-edge.is-in-branch {
+	opacity: 1;
+	stroke-width: 2;
 }
 
 .tree-tip {
