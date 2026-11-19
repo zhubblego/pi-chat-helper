@@ -263,6 +263,7 @@ const STATIC = new Map([
 	["/chat-activity.css", ["chat-activity.css", "text/css; charset=utf-8"]],
 	["/knowledge.js", ["knowledge.js", "text/javascript; charset=utf-8"]],
 	["/knowledge.css", ["knowledge.css", "text/css; charset=utf-8"]],
+	["/tree-edges.js", ["tree-edges.js", "text/javascript; charset=utf-8"]],
 	["/vendor/preact/preact.mjs", ["vendor/preact/preact.mjs", "text/javascript; charset=utf-8"]],
 	["/vendor/preact/hooks.mjs", ["vendor/preact/hooks.mjs", "text/javascript; charset=utf-8"]],
 	["/vendor/htm/htm.mjs", ["vendor/htm/htm.mjs", "text/javascript; charset=utf-8"]],

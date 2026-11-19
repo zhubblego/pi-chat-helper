@@ -172,6 +172,8 @@ node tests/test-chat.cjs         # 对话 host：RPC/线程/SSE/上下文/审批
 node tests/test-console.cjs      # 控制台桥：注册/心跳/状态/token/forward/转发 client 超时
 node tests/test-server.cjs       # HTTP：多会话列表/指定会话/增量/详情/双范围/热更新/对话/控制台/安全/退出
 node tests/test-web-lib.cjs      # 前端纯函数：过滤映射/Markdown 转义/会话列表助手/搜索结果高亮切分
+node tests/test-tree-edges.cjs   # 主题图判定：边类型（相邻/跨节点/跨层）与节点点击动作
+node tests/test-topic-tree.cjs   # 主题切分：链/分支/新树/续接词
 node tests/test-codex.cjs        # Codex 轨迹源：rollout 扫描/翻译映射（消息/思维/工具配对/redacted/子 agent 派发任务）/投影复用
 node tests/test-tool-origins.cjs # 工具归属静态扫描：分组/保护规则/相似度竞争
 node tests/test-state-db.cjs     # SQLite 状态库：schema/WAL/CRUD/旧 JSON 迁移/权限/降级

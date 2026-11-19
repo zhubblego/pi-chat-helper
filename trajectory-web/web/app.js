@@ -46,6 +46,7 @@ import {
 	taskShort,
 	toggleAllTools,
 } from "./lib.js";
+import { classifyTreeEdge, treeNodeClickAction } from "./tree-edges.js";
 import { chatSessionRef, consoleStatusLabel, pruneContextIds } from "./chat-lib.js";
 import { closeNoteDetail, mountKnowledge, refreshKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
@@ -1750,15 +1751,19 @@ function treeCanvas(tree) {
 		const y1 = y(laneOf(parent));
 		const x2 = x(node.qIndex);
 		const y2 = y(laneOf(node));
-		const sameLane = y1 === y2;
-		const adjacent = sameLane && (laneIndex.get(node.key) ?? 0) === (laneIndex.get(parent.key) ?? 0) + 1;
+		const edgeType = classifyTreeEdge({
+			y1,
+			y2,
+			parentIndex: laneIndex.get(parent.key) ?? null,
+			nodeIndex: laneIndex.get(node.key) ?? null,
+		});
 		let edgeClass = "tree-edge is-branch";
-		if (sameLane && !adjacent) {
+		if (edgeType === "skip") {
 			// 平级/跨节点回接：从层上方绕过去，虚线，避免与直线混成一条链
 			const lift = 7;
 			path.setAttribute("d", `M${x1} ${y1}C${x1} ${y1 - lift} ${x2} ${y2 - lift} ${x2} ${y2}`);
 			edgeClass = "tree-edge is-skip";
-		} else if (sameLane) {
+		} else if (edgeType === "trunk") {
 			path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
 			edgeClass = "tree-edge is-trunk";
 		} else {
@@ -1931,17 +1936,16 @@ function renderTopicOverview() {
 					if (!group) return;
 					event.stopPropagation();
 					const key = group.dataset.key;
-					const hasChildren = Number(group.dataset.children) > 0;
-					// 有后续节点：点节点或 −/+ 都是收起/展开；只有末节点才进入范围
-					if (hasChildren) {
+					const action = treeNodeClickAction({ children: group.dataset.children, kind: group.dataset.kind });
+					// 有后续节点：点节点或 −/+ 都是收起/展开（不跳转）
+					if (action === "toggle") {
 						const composite = `${group.dataset.tree}:${key}`;
 						if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
 						else state.treeCollapsed.add(composite);
 						applyTreeCollapse(canvas, collapsedFor());
 						return;
 					}
-					// 末节点：分支节点只看它自己的子树（含嵌套子分支），主干节点看整棵树
-					const branchKey = group.dataset.kind === "branch" ? key : null;
+					const branchKey = action === "enter-branch" ? key : null;
 					enterTree(group.dataset.tree, Number(group.dataset.round), branchKey);
 				});
 				return canvas;
