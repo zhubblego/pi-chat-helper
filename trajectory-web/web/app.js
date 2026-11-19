@@ -1642,41 +1642,39 @@ function renderEvent(ev, terms = [], cropped = false) {
 /** 主题图：一棵树一条泳道，节点＝轮次；分支按颜色区分，可高亮整条分支。 */
 const TREE_STEP = 16; // 每轮横向像素
 const TREE_LANE_H = 13;
-const TREE_LANES = 5;
 const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
 function treeCanvas(tree) {
 	const NS = "http://www.w3.org/2000/svg";
 	const nodes = tree.nodes ?? [];
 	const byKey = new Map(nodes.map((node) => [node.key, node]));
-	const lanes = new Map();
-	const laneOf = (node) => {
-		if (lanes.has(node.key)) return lanes.get(node.key);
-		const parent = node.parent ? byKey.get(node.parent) : null;
-		const base = parent ? laneOf(parent) : -1;
-		const lane = node.kind === "branch" && parent ? base + 1 : Math.max(base, 0);
-		lanes.set(node.key, Math.min(lane, TREE_LANES - 1));
-		return lanes.get(node.key);
-	};
-	for (const node of nodes) laneOf(node);
 
-	// 每条分支一个颜色：分支根 + 其下所有后代继承同一根
+	// 每条分支一个分支根（分支节点自身为根，其后代继承）；主干根为 null
 	const branchRoot = new Map();
-	const colorOf = new Map();
 	for (const node of nodes) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
 		const root = node.kind === "branch" ? node.key : parent ? (branchRoot.get(parent.key) ?? null) : null;
 		branchRoot.set(node.key, root);
-		if (root && !colorOf.has(root)) colorOf.set(root, BRANCH_COLORS[colorOf.size % BRANCH_COLORS.length]);
 	}
+	// 分支按「分支根轮次」从上到下排，一条分支独占一层；主干固定第 0 层
+	const roots = [...new Set([...branchRoot.values()].filter(Boolean))].sort(
+		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
+	);
+	const laneOfBranch = new Map(roots.map((root, index) => [root, index + 1]));
+	const colorOf = new Map(roots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
+	const laneOf = (node) => {
+		const root = branchRoot.get(node.key);
+		return root ? laneOfBranch.get(root) ?? 1 : 0;
+	};
 	const colorFor = (node) => {
 		const root = branchRoot.get(node.key);
 		return root ? colorOf.get(root) ?? null : null;
 	};
 
 	const maxQ = Math.max(0, ...nodes.map((node) => node.qIndex));
+	const laneCount = Math.max(1, roots.length + 1);
 	const W = 28 + (maxQ + 1) * TREE_STEP;
-	const H = 14 + TREE_LANES * TREE_LANE_H;
+	const H = 14 + laneCount * TREE_LANE_H;
 	const x = (qIndex) => 14 + qIndex * TREE_STEP;
 	const y = (lane) => 12 + lane * TREE_LANE_H;
 	const svg = document.createElementNS(NS, "svg");
@@ -1685,7 +1683,7 @@ function treeCanvas(tree) {
 	svg.setAttribute("height", String(H));
 	svg.setAttribute("class", "tree-canvas");
 	svg.setAttribute("role", "group");
-	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮）`);
+	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${roots.length} 条分支）`);
 	for (const node of nodes) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
 		if (!parent) continue;
@@ -1698,8 +1696,6 @@ function treeCanvas(tree) {
 		path.setAttribute("d", node.kind === "branch" ? `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}` : `M${x1} ${y1}L${x2} ${y2}`);
 		path.setAttribute("class", node.kind === "branch" ? "tree-edge is-branch" : "tree-edge");
 		path.dataset.branchRoot = branchRoot.get(node.key) ?? "";
-		path.dataset.from = parent.key;
-		path.dataset.to = node.key;
 		const color = colorFor(node);
 		if (color) path.style.stroke = color;
 		svg.append(path);
