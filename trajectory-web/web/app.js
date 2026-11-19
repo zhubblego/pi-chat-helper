@@ -1755,24 +1755,45 @@ function treeCanvas(tree) {
 		childrenOf.get(node.parent).push(node.key);
 	}
 
-	// B 语义：主线＝chain 节点按时间成线；每个 branch 节点独占一条侧枝层和一个颜色
-	// （并列子分支不再共用同一条线，避免 34→47 这类跨节点虚线；链式后代沿用所属分支的层与色）
+	// B 语义：主线＝chain 节点按时间成线。
+	// 分支只在「同一个父节点下出现多个 branch 子节点」时才拆新层：
+	//   - 单链延续（22→24→27）沿用父分支的层与色；
+	//   - 并列兄弟（37、47）各自占一层，后一个紧挨前一个下面，不跨其它分支的层。
+	const branchChildren = new Map();
+	for (const node of ordered) {
+		if (node.kind !== "branch" || !node.parent) continue;
+		if (!branchChildren.has(node.parent)) branchChildren.set(node.parent, []);
+		branchChildren.get(node.parent).push(node.key);
+	}
+	const lanes = [null]; // 第 0 层是主线，其余每项是一条侧枝的根
 	const colorRoot = new Map();
 	for (const node of ordered) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
-		const inherited = parent ? colorRoot.get(parent.key) ?? null : null;
-		colorRoot.set(node.key, node.kind === "branch" ? node.key : inherited);
+		const parentBranch = parent ? colorRoot.get(parent.key) ?? null : null;
+		if (node.kind !== "branch") {
+			colorRoot.set(node.key, parentBranch);
+			continue;
+		}
+		const siblings = node.parent ? branchChildren.get(node.parent) ?? [] : [];
+		const first = siblings[0] === node.key;
+		if (first && parentBranch) {
+			colorRoot.set(node.key, parentBranch);
+			continue;
+		}
+		colorRoot.set(node.key, node.key);
+		const previous = siblings[siblings.indexOf(node.key) - 1];
+		const previousRoot = previous ? colorRoot.get(previous) ?? null : null;
+		const insertAt = previousRoot ? lanes.indexOf(previousRoot) + 1 : parentBranch ? lanes.indexOf(parentBranch) + 1 : 1;
+		lanes.splice(Math.max(1, insertAt), 0, node.key);
 	}
-	const colorRoots = [...new Set([...colorRoot.values()].filter(Boolean))].sort(
-		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
-	);
+	const colorRoots = lanes.slice(1);
 	const laneOfRoot = new Map(colorRoots.map((root, index) => [root, index + 1]));
 	const colorOf = new Map(colorRoots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
+	const roots = colorRoots;
 	const laneOf = (node) => {
 		const root = colorRoot.get(node.key);
 		return root ? laneOfRoot.get(root) ?? 1 : 0;
 	};
-	const roots = colorRoots;
 	const colorFor = (node) => {
 		const root = colorRoot.get(node.key);
 		return root ? colorOf.get(root) ?? null : null;
