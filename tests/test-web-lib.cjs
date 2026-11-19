@@ -827,13 +827,15 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("tree: [") &&
 			styleSource.includes(".tree-crumb {") &&
 			/z-index:\s*2;[\s\S]{0,200}?tree-crumb|tree-crumb[\s\S]{0,200}?z-index:\s*2/.test(styleSource) &&
-			appSource.includes("tree-card") &&
-			styleSource.includes(".tree-grid") &&
-			appSource.includes("function treeMiniMap(") &&
-			appSource.includes("function treeSkeleton(") &&
+			styleSource.includes(".tree-graph") &&
+			appSource.includes("function treeCanvas(") &&
+			appSource.includes("function renderTopicOverview(") &&
 			appSource.includes("区间）") &&
-			styleSource.includes(".tree-map-edge.is-branch") &&
-			styleSource.includes(".tree-card-skel") &&
+			styleSource.includes(".tree-edge.is-branch") &&
+			styleSource.includes(".tree-band") &&
+			styleSource.includes(".tree-tip") &&
+			appSource.includes("enterTree(nodeGroup.dataset.tree, Number(nodeGroup.dataset.round))") &&
+			styleSource.includes(".question.is-flash") &&
 			!appSource.includes("pi-subagents"),
 	);
 

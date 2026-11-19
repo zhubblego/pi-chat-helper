@@ -1152,7 +1152,7 @@ function openTopics() {
 	});
 }
 
-function enterTree(treeId) {
+function enterTree(treeId, round = null) {
 	state.treeOverview = false;
 	if (!treeId) {
 		state.treeId = null;
@@ -1165,6 +1165,16 @@ function enterTree(treeId) {
 	updatePerspectiveButton();
 	renderMain();
 	main.scrollTop = 0;
+	// 从图上的节点进来：定位到那一轮并闪一下
+	if (Number.isFinite(round)) {
+		requestAnimationFrame(() => {
+			const row = document.getElementById(`q-${round}`);
+			if (!row) return;
+			row.scrollIntoView({ block: "center" });
+			row.classList.add("is-flash");
+			setTimeout(() => row.classList.remove("is-flash"), 1400);
+		});
+	}
 }
 
 function setSplitButton(label, options = {}) {
@@ -1629,12 +1639,14 @@ function renderEvent(ev, terms = [], cropped = false) {
 	);
 }
 
-/** 主题卡片的迷你结构图：横向按轮次位置，纵向按链/分支车道画点与连线。 */
-function treeMiniMap(tree, maxQ) {
+/** 主题图：一棵树一条泳道，节点＝轮次；悬停看详情，点击进入该主题。 */
+const TREE_STEP = 14; // 每轮横向像素
+const TREE_LANE_H = 12;
+const TREE_LANES = 5;
+
+function treeCanvas(tree) {
 	const NS = "http://www.w3.org/2000/svg";
 	const nodes = tree.nodes ?? [];
-	const W = 200;
-	const pad = 4;
 	const byKey = new Map(nodes.map((node) => [node.key, node]));
 	const lanes = new Map();
 	const laneOf = (node) => {
@@ -1642,57 +1654,60 @@ function treeMiniMap(tree, maxQ) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
 		const base = parent ? laneOf(parent) : -1;
 		const lane = node.kind === "branch" && parent ? base + 1 : Math.max(base, 0);
-		const capped = Math.min(lane, 4);
-		lanes.set(node.key, capped);
-		return capped;
+		lanes.set(node.key, Math.min(lane, TREE_LANES - 1));
+		return lanes.get(node.key);
 	};
-	let maxLane = 0;
-	for (const node of nodes) maxLane = Math.max(maxLane, laneOf(node));
-	const H = 10 + maxLane * 6;
-	const span = Math.max(1, maxQ);
-	const x = (qIndex) => pad + (Math.max(0, qIndex) / span) * (W - pad * 2);
-	const y = (lane) => 6 + lane * (maxLane ? (H - 12) / maxLane : 0);
+	for (const node of nodes) laneOf(node);
+	const maxQ = Math.max(0, ...nodes.map((node) => node.qIndex));
+	const W = 24 + (maxQ + 1) * TREE_STEP;
+	const H = 12 + TREE_LANES * TREE_LANE_H;
+	const x = (qIndex) => 12 + qIndex * TREE_STEP;
+	const y = (lane) => 10 + lane * TREE_LANE_H;
 	const svg = document.createElementNS(NS, "svg");
 	svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-	svg.setAttribute("class", "tree-card-map");
-	svg.setAttribute("aria-hidden", "true");
-	const edgeColor = "currentColor";
+	svg.setAttribute("width", String(W));
+	svg.setAttribute("height", String(H));
+	svg.setAttribute("class", "tree-canvas");
+	svg.setAttribute("role", "group");
+	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮）`);
 	for (const node of nodes) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
 		if (!parent) continue;
-		const line = document.createElementNS(NS, "path");
+		const path = document.createElementNS(NS, "path");
 		const x1 = x(parent.qIndex);
 		const y1 = y(laneOf(parent));
 		const x2 = x(node.qIndex);
 		const y2 = y(laneOf(node));
-		line.setAttribute("d", `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`);
-		line.setAttribute("class", node.kind === "branch" ? "tree-map-edge is-branch" : "tree-map-edge");
-		line.setAttribute("stroke", edgeColor);
-		svg.append(line);
+		const mid = (x1 + x2) / 2;
+		path.setAttribute("d", node.kind === "branch" ? `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}` : `M${x1} ${y1}L${x2} ${y2}`);
+		path.setAttribute("class", node.kind === "branch" ? "tree-edge is-branch" : "tree-edge");
+		svg.append(path);
 	}
 	for (const node of nodes) {
-		const circle = document.createElementNS(NS, "circle");
-		circle.setAttribute("cx", x(node.qIndex).toFixed(1));
-		circle.setAttribute("cy", y(laneOf(node)).toFixed(1));
-		circle.setAttribute("r", node.kind === "branch" ? "1.6" : "1.8");
-		circle.setAttribute("class", node.kind === "branch" ? "tree-map-node is-branch" : "tree-map-node");
+		const g = document.createElementNS(NS, "g");
+		g.setAttribute("class", "tree-node-group");
+		g.dataset.tree = tree.id;
+		g.dataset.round = String(node.qIndex);
+		g.dataset.kind = node.kind;
+		const hit = document.createElementNS(NS, "circle");
+		hit.setAttribute("cx", String(x(node.qIndex)));
+		hit.setAttribute("cy", String(y(laneOf(node))));
+		hit.setAttribute("r", "8");
+		hit.setAttribute("class", "tree-node-hit");
+		const dot = document.createElementNS(NS, "circle");
+		dot.setAttribute("cx", String(x(node.qIndex)));
+		dot.setAttribute("cy", String(y(laneOf(node))));
+		dot.setAttribute("r", node.kind === "branch" ? "3" : "3.6");
+		dot.setAttribute("class", node.kind === "branch" ? "tree-node is-branch" : "tree-node");
 		const title = document.createElementNS(NS, "title");
-		title.textContent = `第 ${node.qIndex + 1} 轮${node.kind === "branch" ? "（分支）" : ""}：${node.label ?? ""}`;
-		circle.append(title);
-		svg.append(circle);
+		title.textContent = `第 ${node.qIndex + 1} 轮${node.kind === "branch" ? " · 分支" : ""}：${node.label ?? ""}`;
+		g.append(hit, dot, title);
+		svg.append(g);
 	}
 	return svg;
 }
 
-/** 轮次骨架条：属于本树的轮次填色，留空的表示被别的树占了。 */
-function treeSkeleton(tree, maxQ) {
-	const owned = new Set((tree.nodes ?? []).map((node) => node.qIndex));
-	const bar = h("span", { class: "tree-card-skel", "aria-hidden": "true" });
-	for (let i = 0; i <= maxQ; i++) bar.append(h("span", { class: owned.has(i) ? "is-on" : "" }));
-	return bar;
-}
-
-/** 主题总览（网格卡片）：一棵树一张卡，含迷你结构图 + 轮次骨架，点卡片进入树内轨迹。 */
+/** 主题总览：整页树图（每条泳道一棵树，按轮次对齐），悬停看节点、点击进主题。 */
 function renderTopicOverview() {
 	updatePerspectiveButton();
 	if (!state.trees.length) {
@@ -1708,7 +1723,24 @@ function renderTopicOverview() {
 	}
 	let maxQ = 0;
 	for (const tree of state.trees) for (const node of tree.nodes ?? []) maxQ = Math.max(maxQ, node.qIndex);
-	const cards = state.trees.map((tree) => {
+	const canvasWidth = 24 + (maxQ + 1) * TREE_STEP;
+
+	// 顶部轮次标尺（每 10 轮一个刻度）
+	const rulerSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	rulerSvg.setAttribute("viewBox", `0 0 ${canvasWidth} 18`);
+	rulerSvg.setAttribute("width", String(canvasWidth));
+	rulerSvg.setAttribute("height", "18");
+	rulerSvg.setAttribute("class", "tree-ruler");
+	for (let round = 0; round <= maxQ; round += 10) {
+		const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+		text.setAttribute("x", String(12 + round * TREE_STEP));
+		text.setAttribute("y", "12");
+		text.setAttribute("text-anchor", "middle");
+		text.textContent = String(round + 1);
+		rulerSvg.append(text);
+	}
+
+	const bands = state.trees.map((tree) => {
 		const nodes = tree.nodes ?? [];
 		const first = nodes[0];
 		const last = nodes[nodes.length - 1];
@@ -1717,25 +1749,65 @@ function renderTopicOverview() {
 		const range = lo === hi ? `第 ${lo} 轮` : `${nodes.length} 轮（${lo}–${hi} 区间）`;
 		const branches = nodes.filter((node) => node.kind === "branch").length;
 		return h(
-			"button",
-			{ class: "tree-card", type: "button", dataset: { tree: tree.id }, title: tree.title },
-			h("span", { class: "tree-card-title", text: tree.title }),
-			treeMiniMap(tree, maxQ),
-			treeSkeleton(tree, maxQ),
+			"section",
+			{ class: "tree-band", dataset: { tree: tree.id } },
 			h(
-				"span",
-				{ class: "tree-card-meta" },
-				h("span", { text: range }),
-				branches ? h("span", { text: `${branches} 个分支` }) : null,
+				"button",
+				{ class: "tree-band-head", type: "button", dataset: { bandHead: tree.id }, title: tree.title },
+				h("span", { class: "tree-band-title", text: tree.title }),
+				h(
+					"span",
+					{ class: "tree-band-meta" },
+					h("span", { text: range }),
+					branches ? h("span", { text: `${branches} 个分支` }) : null,
+				),
 			),
+			h("div", { class: "tree-band-canvas" }, treeCanvas(tree)),
 		);
 	});
-	mainInner.replaceChildren(
-		h("div", { class: "tree-overview" }, h("div", { class: "tree-overview-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` })), h("div", { class: "tree-grid" }, ...cards)),
+
+	const graph = h(
+		"div",
+		{ class: "tree-graph" },
+		h("div", { class: "tree-graph-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` }), h("span", { class: "muted tree-graph-hint", text: "悬停节点看轮次，点击进入主题" })),
+		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
-	mainInner.querySelector(".tree-grid")?.addEventListener("click", (event) => {
-		const card = event.target instanceof Element ? event.target.closest(".tree-card") : null;
-		if (card?.dataset.tree) enterTree(card.dataset.tree);
+	mainInner.replaceChildren(graph);
+
+	// 悬停详情（跟随节点，避免原生 title 的延迟）
+	const tip = h("div", { class: "tree-tip", hidden: true });
+	graph.append(tip);
+	const showTip = (group, event) => {
+		const round = Number(group.dataset.round) + 1;
+		const kind = group.dataset.kind === "branch" ? "分支" : "链";
+		const q = (state.data?.questions ?? []).find((item) => item.index === Number(group.dataset.round));
+		const text = q?.summary ?? "";
+		tip.textContent = `第 ${round} 轮 · ${kind}${text ? ` · ${text}` : ""}`;
+		tip.hidden = false;
+		const rect = graph.getBoundingClientRect();
+		tip.style.left = `${Math.min(event.clientX - rect.left + 12, rect.width - 260)}px`;
+		tip.style.top = `${event.clientY - rect.top + 14}px`;
+	};
+	graph.addEventListener("mouseover", (event) => {
+		const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+		if (group) showTip(group, event);
+	});
+	graph.addEventListener("mouseout", (event) => {
+		const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+		if (group) tip.hidden = true;
+	});
+	graph.addEventListener("leave", () => {
+		tip.hidden = true;
+	});
+	graph.addEventListener("click", (event) => {
+		const target = event.target instanceof Element ? event.target : null;
+		const bandHead = target?.closest(".tree-band-head");
+		const nodeGroup = target?.closest(".tree-node-group");
+		if (nodeGroup) {
+			enterTree(nodeGroup.dataset.tree, Number(nodeGroup.dataset.round));
+			return;
+		}
+		if (bandHead) enterTree(bandHead.dataset.bandHead);
 	});
 }
 
