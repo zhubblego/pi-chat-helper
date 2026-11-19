@@ -1755,13 +1755,13 @@ function treeCanvas(tree) {
 		childrenOf.get(node.parent).push(node.key);
 	}
 
-	// B 语义：主线＝chain 节点按时间成线；从主干分出的第一条分支开一条侧枝，子分支沿用同一条
-	// 子树（从主干分出的第一条分支）同时决定「层」和「颜色」：子分支沿用同一层同一色
+	// B 语义：主线＝chain 节点按时间成线；每个 branch 节点独占一条侧枝层和一个颜色
+	// （并列子分支不再共用同一条线，避免 34→47 这类跨节点虚线；链式后代沿用所属分支的层与色）
 	const colorRoot = new Map();
 	for (const node of ordered) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
 		const inherited = parent ? colorRoot.get(parent.key) ?? null : null;
-		colorRoot.set(node.key, node.kind === "branch" ? inherited ?? node.key : inherited);
+		colorRoot.set(node.key, node.kind === "branch" ? node.key : inherited);
 	}
 	const colorRoots = [...new Set([...colorRoot.values()].filter(Boolean))].sort(
 		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
@@ -1800,7 +1800,7 @@ function treeCanvas(tree) {
 	svg.setAttribute("height", String(H));
 	svg.setAttribute("class", "tree-canvas");
 	svg.setAttribute("role", "group");
-	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${colorRoots.length} 棵子树）`);
+	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${colorRoots.length} 条分支）`);
 	svg.dataset.tree = tree.id;
 	svg._childrenOf = childrenOf;
 
