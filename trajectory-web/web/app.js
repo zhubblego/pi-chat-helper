@@ -85,6 +85,7 @@ const state = {
 	treeCollapsed: new Set(),
 	trees: [],
 	treesAt: 0,
+	treesStale: false,
 	splitJob: null,
 	pendingSplit: null,
 	sortOpen: false,
@@ -1127,6 +1128,7 @@ async function loadTrees(force = false) {
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
 		state.trees = Array.isArray(data?.trees) ? data.trees : [];
+		state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
 	} catch {
 		state.trees = [];
 	}
@@ -1884,7 +1886,14 @@ function renderTopicOverview() {
 	const graph = h(
 		"div",
 		{ class: "tree-graph" },
-		h("div", { class: "tree-graph-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` }), h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点击节点 −/+ 收起或展开其下节点；叶子节点点击进入主题；点泳道标题进入主题" })),
+		h(
+			"div",
+			{ class: "tree-graph-head" },
+			h("h2", { text: "主题" }),
+			h("span", { class: "side-count", text: `${state.trees.length} 棵` }),
+			state.treesStale ? h("span", { class: "tree-stale", text: "旧算法结果，建议重新拆分" }) : null,
+			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点击节点 −/+ 收起或展开其下节点；叶子节点点击进入主题；点泳道标题进入主题" }),
+		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
 	mainInner.replaceChildren(graph);

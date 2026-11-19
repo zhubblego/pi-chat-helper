@@ -3799,3 +3799,12 @@ body[data-ds-dark-theme] .question.is-flash {
 	0% { background: var(--dsw-static-deepseek-900); }
 	100% { background: transparent; }
 }
+
+/* 旧算法生成的主题数据提示 */
+.tree-stale {
+	padding: 1px 8px;
+	border: 1px solid var(--dsw-alias-state-warning-primary, var(--dsw-alias-border-l2));
+	border-radius: 999px;
+	color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-tertiary));
+	font: var(--dsw-font-xxxs-11);
+}

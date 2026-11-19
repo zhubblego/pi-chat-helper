@@ -9,7 +9,7 @@
  * 后续若接模型，只应仲裁灰区边界，不改这里的确定性接口。
  */
 
-export const TOPIC_TREE_VERSION = "rules-v1";
+export const TOPIC_TREE_VERSION = "rules-v2";
 
 /** 阈值：可调，但必须与版本号一起记录，避免旧结果混算。 */
 export const DEFAULT_THRESHOLDS = Object.freeze({

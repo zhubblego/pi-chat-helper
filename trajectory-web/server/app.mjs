@@ -36,7 +36,7 @@ import { forwardToConsole } from "./console-forward.mjs";
 import { listSessions, findSession, dropSessionCache, DEFAULT_SESSIONS_ROOT, LIVE_WINDOW_MS } from "./sessions.mjs";
 import { listCodexSessions, readCodexSession, readGuardianApproval, DEFAULT_CODEX_ROOT } from "./codex.mjs";
 import { scanToolOrigins } from "./tool-origins.mjs";
-import { splitTopicTrees } from "./topic-tree.mjs";
+import { splitTopicTrees, TOPIC_TREE_VERSION } from "./topic-tree.mjs";
 
 /** 主题拆分任务（只在内存；取消即丢弃，成功才在一个事务里落库）。 */
 const treeJobs = new Map();
@@ -752,7 +752,7 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 				try {
-					sendJson(res, 200, stateDb.getTopicTrees(src.id, treeSession));
+					sendJson(res, 200, { ...stateDb.getTopicTrees(src.id, treeSession), currentVersion: TOPIC_TREE_VERSION });
 				} catch (err) {
 					sendJson(res, 400, { error: err.message });
 				}
