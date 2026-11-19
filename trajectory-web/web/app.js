@@ -82,6 +82,7 @@ const state = {
 	treeId: null,
 	treeKeys: null,
 	treeOverview: false,
+	treeCollapsed: new Set(),
 	trees: [],
 	treesAt: 0,
 	splitJob: null,
@@ -1648,6 +1649,12 @@ function treeCanvas(tree) {
 	const NS = "http://www.w3.org/2000/svg";
 	const nodes = tree.nodes ?? [];
 	const byKey = new Map(nodes.map((node) => [node.key, node]));
+	const childrenOf = new Map();
+	for (const node of nodes) {
+		if (!node.parent) continue;
+		if (!childrenOf.has(node.parent)) childrenOf.set(node.parent, []);
+		childrenOf.get(node.parent).push(node.key);
+	}
 
 	// 每条分支一个分支根（分支节点自身为根，其后代继承）；主干根为 null
 	const branchRoot = new Map();
@@ -1684,6 +1691,9 @@ function treeCanvas(tree) {
 	svg.setAttribute("class", "tree-canvas");
 	svg.setAttribute("role", "group");
 	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${roots.length} 条分支）`);
+	svg.dataset.tree = tree.id;
+	svg._childrenOf = childrenOf;
+
 	for (const node of nodes) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
 		if (!parent) continue;
@@ -1696,6 +1706,7 @@ function treeCanvas(tree) {
 		path.setAttribute("d", node.kind === "branch" ? `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}` : `M${x1} ${y1}L${x2} ${y2}`);
 		path.setAttribute("class", node.kind === "branch" ? "tree-edge is-branch" : "tree-edge");
 		path.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		path.dataset.to = node.key;
 		const color = colorFor(node);
 		if (color) path.style.stroke = color;
 		svg.append(path);
@@ -1709,6 +1720,7 @@ function treeCanvas(tree) {
 		g.dataset.key = node.key;
 		g.dataset.parent = node.parent ?? "";
 		g.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		g.dataset.children = String(childrenOf.get(node.key)?.length ?? 0);
 		const color = colorFor(node);
 		const hit = document.createElementNS(NS, "circle");
 		hit.setAttribute("cx", String(x(node.qIndex)));
@@ -1724,9 +1736,56 @@ function treeCanvas(tree) {
 		const title = document.createElementNS(NS, "title");
 		title.textContent = `第 ${node.qIndex + 1} 轮${node.kind === "branch" ? " · 分支" : ""}：${node.label ?? ""}`;
 		g.append(hit, dot, title);
+		const childCount = childrenOf.get(node.key)?.length ?? 0;
+		if (childCount) {
+			// 有子节点：节点右侧显示 −/+，点击节点本身即可收起/展开
+			const toggle = document.createElementNS(NS, "text");
+			toggle.setAttribute("x", String(x(node.qIndex) + 7));
+			toggle.setAttribute("y", String(y(laneOf(node)) - 6));
+			toggle.setAttribute("class", "tree-toggle");
+			toggle.textContent = "−";
+			g.append(toggle);
+		}
 		svg.append(g);
 	}
 	return svg;
+}
+
+/** 折叠状态落到画布：隐藏被折叠节点的所有后代，并更新 −/+。 */
+function applyTreeCollapse(canvas, collapsed) {
+	const childrenOf = canvas._childrenOf ?? new Map();
+	const hidden = new Set();
+	const isHidden = (key) => {
+		let parent = canvas.querySelector(`.tree-node-group[data-key="${CSS.escape(key)}"]`)?.dataset.parent;
+		while (parent) {
+			if (collapsed.has(parent)) return true;
+			if (hidden.has(parent)) return true;
+			parent = canvas.querySelector(`.tree-node-group[data-key="${CSS.escape(parent)}"]`)?.dataset.parent;
+		}
+		return false;
+	};
+	for (const group of canvas.querySelectorAll(".tree-node-group")) {
+		const key = group.dataset.key;
+		const hide = isHidden(key);
+		if (hide) hidden.add(key);
+		group.classList.toggle("is-collapsed-hidden", hide);
+		const toggle = group.querySelector(".tree-toggle");
+		if (toggle) {
+			const collapsedHere = collapsed.has(key);
+			toggle.textContent = collapsedHere ? "+" : "−";
+			const count = countDescendants(childrenOf, key);
+			toggle.setAttribute("aria-label", collapsedHere ? `展开 ${count} 个后代` : `收起 ${count} 个后代`);
+		}
+	}
+	for (const edge of canvas.querySelectorAll(".tree-edge")) {
+		edge.classList.toggle("is-collapsed-hidden", hidden.has(edge.dataset.to));
+	}
+}
+
+function countDescendants(childrenOf, key) {
+	let total = 0;
+	for (const child of childrenOf.get(key) ?? []) total += 1 + countDescendants(childrenOf, child);
+	return total;
 }
 
 /** 高亮一条分支（分支根及其所有后代），其余淡出；传空则清除。 */
@@ -1799,24 +1858,29 @@ function renderTopicOverview() {
 			),
 			h("div", { class: "tree-band-canvas" }, (() => {
 				const canvas = treeCanvas(tree);
-				const pinned = { key: "" };
+				const collapsedFor = () => new Set([...state.treeCollapsed].filter((item) => item.startsWith(`${tree.id}:`)).map((item) => item.slice(tree.id.length + 1)));
+				applyTreeCollapse(canvas, collapsedFor());
 				canvas.addEventListener("mouseover", (event) => {
 					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
 					if (group) focusTreeBranch(canvas, group.dataset.branchRoot || "");
 				});
-				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, pinned.key));
+				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
 				canvas.addEventListener("click", (event) => {
 					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
 					if (!group) return;
 					event.stopPropagation();
-					const root = group.dataset.branchRoot || "";
-					// 主干节点直接进主题；分支节点第一次点高亮整条分支，再点同一分支才进入
-					if (!root || pinned.key === root) {
+					const key = group.dataset.key;
+					const hasChildren = Number(group.dataset.children) > 0;
+					if (!hasChildren) {
 						enterTree(group.dataset.tree, Number(group.dataset.round));
 						return;
 					}
-					pinned.key = root;
-					focusTreeBranch(canvas, root);
+					// 脑图式：点节点收起/展开其下所有后代
+					const composite = `${group.dataset.tree}:${key}`;
+					if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
+					else state.treeCollapsed.add(composite);
+					applyTreeCollapse(canvas, collapsedFor());
+					focusTreeBranch(canvas, "");
 				});
 				return canvas;
 			})()),
@@ -1826,7 +1890,7 @@ function renderTopicOverview() {
 	const graph = h(
 		"div",
 		{ class: "tree-graph" },
-		h("div", { class: "tree-graph-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` }), h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点分支节点先高亮、再点进入；主干节点直接进入" })),
+		h("div", { class: "tree-graph-head" }, h("h2", { text: "主题" }), h("span", { class: "side-count", text: `${state.trees.length} 棵` }), h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点击节点 −/+ 收起或展开其下节点；叶子节点点击进入主题；点泳道标题进入主题" })),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
 	mainInner.replaceChildren(graph);

@@ -3634,6 +3634,26 @@ body[data-ds-dark-theme] .tree-node.is-branch {
 	stroke-width: 2;
 }
 
+/* 折叠：隐藏后代节点与边 */
+.tree-node-group.is-collapsed-hidden,
+.tree-edge.is-collapsed-hidden {
+	display: none;
+}
+
+/* −/+ 折叠标记（有子节点的节点才有） */
+.tree-toggle {
+	fill: var(--dsw-alias-label-tertiary);
+	font-size: 10px;
+	font-weight: 600;
+	text-anchor: middle;
+	pointer-events: none;
+	user-select: none;
+}
+
+.tree-node-group:hover .tree-toggle {
+	fill: var(--dsw-alias-label-primary);
+}
+
 .tree-tip {
 	position: absolute;
 	z-index: 30;

@@ -837,6 +837,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round))") &&
 			appSource.includes("function focusTreeBranch(") &&
 			appSource.includes("laneOfBranch") &&
+			appSource.includes("function applyTreeCollapse(") &&
+			appSource.includes("countDescendants(") &&
+			styleSource.includes(".tree-toggle") &&
+			styleSource.includes(".is-collapsed-hidden") &&
 			appSource.includes("分支按「分支根轮次」从上到下排") &&
 			styleSource.includes(".tree-canvas.is-focusing") &&
 			styleSource.includes(".question.is-flash") &&
