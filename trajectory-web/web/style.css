@@ -3866,65 +3866,20 @@ body[data-ds-dark-theme] .question.is-flash {
 	background: var(--dsw-alias-bg-layer-2);
 }
 
-/* ---- 主题 → 已移出（独立归档页）---- */
-
-.tree-archive {
-	max-width: 980px;
-	padding: 2px 2px 40px;
-}
-
-.tree-archive-head {
-	display: flex;
-	align-items: baseline;
-	flex-wrap: wrap;
-	gap: 10px;
-	margin-bottom: 12px;
-}
-
-.tree-archive-head h2 {
-	margin: 0;
-	font: var(--dsw-font-xl-strong-18);
-	color: var(--dsw-alias-label-primary);
-}
-
-.tree-archive-list {
-	display: flex;
-	flex-direction: column;
-	border-top: 1px solid var(--dsw-alias-border-l1);
-}
-
-.tree-archive-row {
-	display: grid;
-	grid-template-columns: 82px minmax(0, 1fr) auto auto auto;
-	align-items: center;
-	gap: 12px;
-	padding: 8px 4px;
-	border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
-.tree-archive-round {
-	color: var(--dsw-alias-label-tertiary);
+/* 归档页轮头的「恢复」按钮：复用轨迹列表，只在移出根上加 */
+.q-restore {
+	flex: none;
+	padding: 1px 8px;
+	border: 1px solid var(--dsw-alias-state-business-tertiary);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--dsw-alias-state-business-primary);
+	cursor: pointer;
 	font: var(--dsw-font-xxxs-11);
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
 }
 
-.tree-archive-label {
-	overflow: hidden;
-	color: var(--dsw-alias-label-primary);
-	font: var(--dsw-font-xs-13);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.tree-archive-meta {
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
-	white-space: nowrap;
-}
-
-.tree-archive-scope {
-	color: var(--dsw-alias-state-warn-primary);
-	font: var(--dsw-font-xxxs-11);
-	white-space: nowrap;
+.q-restore:hover,
+.q-restore:focus-visible {
+	background: var(--dsw-alias-interactive-bg-hover);
+	outline: none;
 }

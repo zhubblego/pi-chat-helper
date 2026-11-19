@@ -64,6 +64,7 @@
 	const removedTree = applyTreeOverrides(base, { nodes: [{ key: "n2", active: false, hideSubtree: true }] });
 	check("移出整棵子树：带 hideSubtree", removedTree.trees[0].nodes.map((n) => n.key).join(",") === "n1");
 	check("移出整棵子树：excluded 标注含轮数与来源", removedTree.excluded[0]?.subtree === true && removedTree.excluded[0]?.count === 3 && removedTree.excluded[0]?.treeTitle === "登录", JSON.stringify(removedTree.excluded[0]));
+	check("移出整棵子树：members 含根与后代", removedTree.excluded[0]?.members?.map((m) => m.key).join(",") === "n2,n3,n4", JSON.stringify(removedTree.excluded[0]?.members));
 
 	const chainToBranch = applyTreeOverrides(base, { nodes: [{ key: "n3", kind: "branch" }] });
 	check("kind 覆盖：chain → branch", chainToBranch.trees[0].nodes.find((n) => n.key === "n3").kind === "branch");

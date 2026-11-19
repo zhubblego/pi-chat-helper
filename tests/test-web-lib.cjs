@@ -871,7 +871,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("恢复此节点的自动位置") &&
 			appSource.includes("手动调整 ${state.treesOverrideCount} 处 · 恢复自动") &&
 			appSource.includes("function openTreeArchive(") &&
-			appSource.includes("function renderTreeArchive(") &&
+			appSource.includes("const archiveByQ = new Map()") &&
+			appSource.includes('class: "q-restore"') &&
+			styleSource.includes(".q-restore") &&
+			!appSource.includes("tree-archive") &&
 			appSource.includes('e.target.closest("button[data-archive]")') &&
 			appSource.includes('ctx.view === "exclude"') &&
 			appSource.includes("只隐藏这一轮") &&

@@ -1224,45 +1224,6 @@ function openTreeArchive() {
 	});
 }
 
-/** 已移出页：每行显示轮次/来源主题/范围，单独恢复；不往主题页散布恢复入口。 */
-function renderTreeArchive() {
-	updatePerspectiveButton();
-	state.summaryZone = null;
-	const rows = (state.treesExcluded ?? []).slice().sort((a, b) => a.qIndex - b.qIndex || String(a.key).localeCompare(String(b.key)));
-	const list = rows.length
-		? h(
-				"div",
-				{ class: "tree-archive-list" },
-				...rows.map((entry) =>
-					h(
-						"div",
-						{ class: "tree-archive-row" },
-						h("span", { class: "tree-archive-round", text: `第 ${entry.qIndex + 1} 轮` }),
-						h("span", { class: "tree-archive-label", text: entry.label || "（无摘要）" }),
-						h("span", { class: "tree-archive-meta", text: entry.treeTitle ? `来自「${entry.treeTitle}」` : "" }),
-						h("span", { class: "tree-archive-scope", text: entry.subtree ? `含 ${entry.count ?? 1} 轮` : "只移出这一轮" }),
-						h("button", { class: "kb-btn", type: "button", text: "恢复", onclick: () => void treeResetNode(entry.key) }),
-					),
-				),
-		  )
-		: h("div", { class: "empty" }, h("div", { text: "没有已移出的轮次" }), h("div", { class: "muted", text: "在主题图里右键节点 →「不参与主题」" }));
-	mainInner.replaceChildren(
-		h(
-			"div",
-			{ class: "tree-archive" },
-			h(
-				"div",
-				{ class: "tree-archive-head" },
-				h("h2", { text: "已移出" }),
-				h("span", { class: "side-count", text: `${rows.length} 轮` }),
-				state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
-				h("span", { class: "muted tree-graph-hint", text: "这些轮次不参与主题；点「恢复」放回原树，或回到主题总览继续调整" }),
-			),
-			list,
-		),
-	);
-}
-
 /** 收集某个分支节点及其所有后代（按 parent 链）。 */
 function branchScopeKeys(tree, branchKey) {
 	const byKey = new Map((tree?.nodes ?? []).map((node) => [node.key, node]));
@@ -2432,10 +2393,6 @@ function renderMain() {
 		mainInner.replaceChildren(h("div", { class: "empty", text: "左侧选择一个会话查看轨迹" }));
 		return;
 	}
-	if (state.treeArchive) {
-		renderTreeArchive();
-		return;
-	}
 	if (state.treeOverview) {
 		state.summaryZone = null;
 		renderTopicOverview();
@@ -2443,13 +2400,31 @@ function renderMain() {
 	}
 	state.summaryZone = summaryZoneInfo();
 	const allQuestions = state.data?.questions ?? [];
+	// 归档视图：复用轨迹列表，只保留被移出的轮次（含子树移出的后代）；恢复按钮只在移出根上
+	const archiveByQ = new Map();
+	if (state.treeArchive) {
+		for (const entry of state.treesExcluded ?? []) {
+			const members = Array.isArray(entry.members) && entry.members.length ? entry.members : [{ key: entry.key, qIndex: entry.qIndex, label: entry.label }];
+			for (const member of members) {
+				if (!archiveByQ.has(member.qIndex)) archiveByQ.set(member.qIndex, { entry, member });
+			}
+		}
+	}
 	// 主题视图：只渲染该树内的轮次（搜索、折叠、详情都随之限定）
-	const questions = state.treeId && state.treeKeys ? allQuestions.filter((q) => state.treeKeys.has(questionNodeKey(q))) : allQuestions;
+	const questions = state.treeArchive
+		? allQuestions.filter((q) => archiveByQ.has(q.index))
+		: state.treeId && state.treeKeys
+			? allQuestions.filter((q) => state.treeKeys.has(questionNodeKey(q)))
+			: allQuestions;
 	if (questions.length === 0) {
 		mainInner.replaceChildren(
 			h("div", {
 				class: "empty",
-				text: state.treeId ? "该主题下没有可显示的轮次（可能已被裁剪或过滤）" : "该会话还没有提问（或正在加载）",
+				text: state.treeArchive
+					? "没有已移出的轮次"
+					: state.treeId
+						? "该主题下没有可显示的轮次（可能已被裁剪或过滤）"
+						: "该会话还没有提问（或正在加载）",
 			}),
 		);
 		return;
@@ -2498,6 +2473,21 @@ function renderMain() {
 			// 轮头勾选态由本轮条目的选中情况派生：全选中=all、部分=some、无=none
 			const roundSel = roundSelectedState(q);
 			const headerControls = [];
+			const archived = state.treeArchive ? archiveByQ.get(q.index) : null;
+			if (archived && archived.member.key === archived.entry.key) {
+				headerControls.push(
+					h("button", {
+						class: "q-restore",
+						type: "button",
+						dataset: { restore: archived.entry.key },
+						title: `恢复${roundLabel}到主题`,
+						onclick: (event) => {
+							event.stopPropagation();
+							void treeResetNode(archived.entry.key);
+						},
+					}, "恢复"),
+				);
+			}
 			if (state.cropMode) {
 				headerControls.push(
 					h(

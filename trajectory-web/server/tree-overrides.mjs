@@ -254,6 +254,11 @@ export function applyTreeOverrides(base, overrides = {}) {
 		const node = virtual.get(key);
 		if (!node) continue;
 		const tree = output.find((item) => item.id === node.treeId) ?? treesIn.find((item) => item.id === node.treeId) ?? null;
+		const members = (override.hideSubtree ? subtreeKeys(key) : [key])
+			.map((memberKey) => virtual.get(memberKey))
+			.filter(Boolean)
+			.map((member) => ({ key: member.key, qIndex: member.qIndex, label: member.label }))
+			.sort((a, b) => a.qIndex - b.qIndex || String(a.key).localeCompare(String(b.key)));
 		excluded.push({
 			key,
 			qIndex: node.qIndex,
@@ -261,7 +266,8 @@ export function applyTreeOverrides(base, overrides = {}) {
 			treeId: node.treeId,
 			treeTitle: tree?.title ?? "",
 			subtree: override.hideSubtree === true,
-			count: override.hideSubtree ? subtreeKeys(key).length : 1,
+			count: members.length,
+			members,
 			manual: true,
 		});
 	}
