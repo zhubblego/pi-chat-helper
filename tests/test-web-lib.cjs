@@ -857,6 +857,28 @@ const check = (label, cond, extra = "") => {
 	);
 
 	check(
+		"主题树：人工修正右键菜单 / 手动标记 / 恢复自动",
+		appSource.includes("function openTreeMenu(") &&
+			appSource.includes("function renderTreeMenu(") &&
+			appSource.includes('treeRequest("node", "PATCH"') &&
+			appSource.includes('treeRequest("node", "DELETE"') &&
+			appSource.includes('treeRequest("reset", "POST"') &&
+			appSource.includes("function openTreeResetConfirm(") &&
+			appSource.includes("挂到…") &&
+			appSource.includes("拆分为新主题") &&
+			appSource.includes("移到主题…") &&
+			appSource.includes("不参与主题") &&
+			appSource.includes("恢复此节点的自动位置") &&
+			appSource.includes("手动调整 ${state.treesOverrideCount} 处 · 恢复自动") &&
+			appSource.includes('graph.addEventListener("contextmenu"') &&
+			appSource.includes('g.dataset.manual = node.manual ? "1" : "0"') &&
+			appSource.includes('if (node.manual) g.classList.add("is-manual")') &&
+			styleSource.includes(".tree-node-group.is-manual .tree-node") &&
+			styleSource.includes(".tree-manual-btn") &&
+			styleSource.includes(".tree-menu"),
+	);
+
+	check(
 		"知识页：两列（左列目录＋主列笔记）＋页内详情面板（复刻轨迹详情），笔记存内容副本",
 		indexSource.includes('id="knowledge-side-root"') &&
 			indexSource.includes('id="knowledge-root"') &&

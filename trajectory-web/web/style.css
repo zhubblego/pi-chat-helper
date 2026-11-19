@@ -3819,3 +3819,49 @@ body[data-ds-dark-theme] .question.is-flash {
 	color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-tertiary));
 	font: var(--dsw-font-xxxs-11);
 }
+
+/* ---- 主题树人工修正（T3.2）---- */
+
+/* 手动调整过的节点：警示色描边，和算法节点区分 */
+.tree-node-group.is-manual .tree-node {
+	stroke: var(--dsw-alias-state-warn-primary);
+	stroke-width: 2;
+}
+
+/* 手动创建/合并出来的主题：标题旁标「手动」 */
+.tree-band-manual {
+	color: var(--dsw-alias-state-warn-primary);
+}
+
+/* 主题页头部的「手动调整 N 处 · 恢复自动」 */
+.tree-manual-btn {
+	flex: none;
+	padding: 2px 7px;
+	border: 0;
+	border-radius: var(--dsw-radius-sm);
+	background: transparent;
+	color: var(--dsw-alias-state-warn-primary);
+	cursor: pointer;
+	font: var(--dsw-font-xxxs-11);
+}
+
+.tree-manual-btn:hover,
+.tree-manual-btn:focus-visible {
+	background: var(--dsw-alias-interactive-bg-hover);
+	outline: none;
+}
+
+/* 右键菜单：可能有很多候选（挂到 / 移到主题），限高滚动 */
+.tree-menu {
+	max-height: 320px;
+	min-width: 210px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.tree-menu .menu-label {
+	position: sticky;
+	top: -4px;
+	z-index: 1;
+	background: var(--dsw-alias-bg-layer-2);
+}

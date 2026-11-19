@@ -88,6 +88,10 @@ const state = {
 	trees: [],
 	treesAt: 0,
 	treesStale: false,
+	treesOverrideCount: 0,
+	treesStaleOverrides: 0,
+	treeMenu: null,
+	treeError: "",
 	splitJob: null,
 	pendingSplit: null,
 	sortOpen: false,
@@ -1137,8 +1141,12 @@ async function loadTrees(force = false) {
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
 		state.trees = Array.isArray(data?.trees) ? data.trees : [];
 		state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
+		state.treesOverrideCount = Number(data?.overrideCount?.nodes) || 0;
+		state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
 	} catch {
 		state.trees = [];
+		state.treesOverrideCount = 0;
+		state.treesStaleOverrides = 0;
 	}
 	state.treesAt = Date.now();
 	// 当前主题被重新拆分后可能已不存在
@@ -1791,6 +1799,8 @@ function treeCanvas(tree) {
 		const g = document.createElementNS(NS, "g");
 		g.setAttribute("class", "tree-node-group");
 		g.dataset.tree = tree.id;
+		g.dataset.manual = node.manual ? "1" : "0";
+		if (node.manual) g.classList.add("is-manual");
 		g.dataset.round = String(node.qIndex);
 		g.dataset.kind = node.kind;
 		g.dataset.key = node.key;
@@ -1813,7 +1823,7 @@ function treeCanvas(tree) {
 		if (color) dot.style.fill = color;
 		const title = document.createElementNS(NS, "title");
 		const parentQ = node.parent && byKey.get(node.parent) ? byKey.get(node.parent).qIndex + 1 : null;
-		title.textContent = `第 ${node.qIndex + 1} 轮${parentQ ? ` · 关联第 ${parentQ} 轮` : ""}：${node.label ?? ""}`;
+		title.textContent = `第 ${node.qIndex + 1} 轮${parentQ ? ` · 关联第 ${parentQ} 轮` : ""}：${node.label ?? ""}${node.manual ? "（手动调整）" : ""}`;
 		g.append(hit, dot, title);
 		if (children) {
 			const toggle = document.createElementNS(NS, "text");
@@ -1866,6 +1876,223 @@ function focusTreeBranch(canvas, branchKey) {
 	}
 }
 
+// ---------------------------------------------------------------- 主题树人工修正（T3.2）
+
+/** 用 /api/trees 的响应刷新本地主题缓存（写接口会直接返回合成结果）。 */
+function applyTreePayload(data) {
+	state.trees = Array.isArray(data?.trees) ? data.trees : [];
+	state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
+	state.treesOverrideCount = Number(data?.overrideCount?.nodes) || 0;
+	state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
+	state.treesAt = Date.now();
+	state.treeError = "";
+	if (state.treeId && !state.trees.some((tree) => tree.id === state.treeId)) {
+		state.treeId = null;
+		state.treeKeys = null;
+		state.treeBranch = null;
+	}
+	renderMain();
+	updatePerspectiveButton();
+}
+
+async function treeRequest(pathname, method, body = {}) {
+	const res = await fetch(`/api/trees/${pathname}`, {
+		method,
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ source: state.source, sessionId: state.selectedId, ...body }),
+	});
+	const data = await res.json().catch(() => null);
+	if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+	return data;
+}
+
+function closeTreeMenu() {
+	state.treeMenu = null;
+	document.querySelector(".tree-menu")?.remove();
+}
+
+function openTreeMenu(x, y, context) {
+	closeTreeMenu();
+	state.treeMenu = { x, y, ...context, view: "root" };
+	renderTreeMenu();
+}
+
+async function treePatchNode(key, patch) {
+	try {
+		applyTreePayload(await treeRequest("node", "PATCH", { key, ...patch }));
+	} catch (err) {
+		state.treeError = err.message;
+		renderMain();
+	}
+}
+
+async function treeResetNode(key) {
+	try {
+		applyTreePayload(await treeRequest("node", "DELETE", { key }));
+	} catch (err) {
+		state.treeError = err.message;
+		renderMain();
+	}
+}
+
+/** 「恢复自动」确认：清空本会话全部人工覆盖，底稿不变。 */
+function openTreeResetConfirm() {
+	document.querySelector(".tree-reset-confirm")?.remove();
+	const close = () => {
+		overlay.remove();
+		document.removeEventListener("keydown", onKey);
+	};
+	const onKey = (event) => {
+		if (event.key === "Escape") {
+			event.preventDefault();
+			close();
+		}
+	};
+	const overlay = h(
+		"div",
+		{ class: "settings-overlay tree-reset-confirm" },
+		h(
+			"article",
+			{ class: "settings-dialog tree-confirm", role: "alertdialog", "aria-modal": "true", "aria-label": "恢复主题确认" },
+			h("header", { class: "settings-head" }, h("span", { class: "settings-title", text: "恢复自动调整" })),
+			h(
+				"div",
+				{ class: "settings-body" },
+				h("p", { class: "tree-confirm-text", text: `将清除本会话的 ${state.treesOverrideCount} 处人工调整，主题回到算法切分结果。底稿不受影响。` }),
+				h(
+					"div",
+					{ class: "tree-confirm-actions" },
+					h("button", { class: "kb-btn", type: "button", text: "取消", onclick: close }),
+					h("button", {
+						class: "kb-btn is-danger-solid",
+						type: "button",
+						text: "恢复自动",
+						onclick: async () => {
+							try {
+								const data = await treeRequest("reset", "POST", {});
+								close();
+								applyTreePayload(data);
+							} catch (err) {
+								state.treeError = err.message;
+								close();
+								renderMain();
+							}
+						},
+					}),
+				),
+			),
+		),
+	);
+	overlay.addEventListener("pointerdown", (event) => {
+		if (event.target === overlay) close();
+	});
+	document.addEventListener("keydown", onKey);
+	document.body.append(overlay);
+	overlay.querySelector(".kb-btn.is-danger-solid")?.focus();
+}
+
+/** 右键菜单：节点操作分两态（root / 选父 / 选树），避免嵌套子菜单的悬停问题。 */
+function renderTreeMenu() {
+	const ctx = state.treeMenu;
+	if (!ctx) return;
+	closeTreeMenu();
+	state.treeMenu = ctx;
+	const tree = state.trees.find((item) => item.id === ctx.treeId);
+	if (!tree) return;
+	const menu = h("div", { class: "menu session-menu tree-menu", role: "menu" });
+	const item = (label, onClick, options = {}) =>
+		h(
+			"button",
+			{ class: "menu-item", type: "button", role: "menuitem", disabled: options.disabled === true, onclick: onClick },
+			h("span", { class: "menu-item-label", text: label }),
+		);
+	const back = () => {
+		ctx.view = "root";
+		renderTreeMenu();
+	};
+
+	if (!ctx.nodeKey) {
+		menu.append(
+			h("div", { class: "menu-label", text: tree.title.slice(0, 32) }),
+			item("恢复此主题的人工调整", async () => {
+				closeTreeMenu();
+				try {
+					applyTreePayload(await treeRequest("reset", "POST", { treeId: tree.id }));
+				} catch (err) {
+					state.treeError = err.message;
+					renderMain();
+				}
+			}),
+		);
+	} else {
+		const node = (tree.nodes ?? []).find((entry) => entry.key === ctx.nodeKey);
+		if (!node) return;
+		const nodeLabel = node.label || `第 ${node.qIndex + 1} 轮`;
+		if (ctx.view === "parent") {
+			const candidates = (tree.nodes ?? [])
+				.filter((entry) => entry.qIndex < node.qIndex)
+				.sort((a, b) => Math.abs(a.qIndex - node.qIndex) - Math.abs(b.qIndex - node.qIndex));
+			menu.append(
+				h("div", { class: "menu-label", text: `挂到第 ${node.qIndex + 1} 轮之前` }),
+				item("← 返回", back),
+				...candidates.slice(0, 30).map((entry) =>
+					item(`第 ${entry.qIndex + 1} 轮 · ${(entry.label || "").slice(0, 26)}${entry.key === node.parent ? "（当前）" : ""}`, () => {
+						closeTreeMenu();
+						void treePatchNode(node.key, { parentKey: entry.key });
+					}),
+				),
+			);
+			if (!candidates.length) menu.append(item("没有更早的轮次", () => {}, { disabled: true }));
+		} else if (ctx.view === "tree") {
+			const others = state.trees.filter((entry) => entry.id !== tree.id);
+			menu.append(
+				h("div", { class: "menu-label", text: `移动第 ${node.qIndex + 1} 轮` }),
+				item("← 返回", back),
+				item("新建主题（以此轮为根）", () => {
+					closeTreeMenu();
+					void treePatchNode(node.key, { treeId: "__new__" });
+				}),
+				...others.map((entry) =>
+					item(`移到「${entry.title.slice(0, 24)}」`, () => {
+						closeTreeMenu();
+						void treePatchNode(node.key, { treeId: entry.id });
+					}),
+				),
+			);
+		} else {
+			menu.append(
+				h("div", { class: "menu-label", text: `${nodeLabel.slice(0, 30)}` }),
+				item("挂到…", () => {
+					ctx.view = "parent";
+					renderTreeMenu();
+				}),
+				item("拆分为新主题", () => {
+					closeTreeMenu();
+					void treePatchNode(node.key, { treeId: "__new__" });
+				}),
+				item("移到主题…", () => {
+					ctx.view = "tree";
+					renderTreeMenu();
+				}),
+				item("不参与主题", () => {
+					closeTreeMenu();
+					void treePatchNode(node.key, { active: false });
+				}),
+				node.manual ? item("恢复此节点的自动位置", () => {
+					closeTreeMenu();
+					void treeResetNode(node.key);
+				}) : null,
+			);
+		}
+	}
+
+	menu.addEventListener("click", (event) => event.stopPropagation());
+	document.body.append(menu);
+	menu.style.left = `${Math.max(8, Math.min(ctx.x, window.innerWidth - menu.offsetWidth - 8))}px`;
+	menu.style.top = `${Math.max(8, Math.min(ctx.y, window.innerHeight - menu.offsetHeight - 8))}px`;
+	menu.querySelector(".menu-item")?.focus();
+}
+
 /** 主题总览：整页树图（每条泳道一棵树，按轮次对齐），悬停看节点、点击进主题。 */
 function renderTopicOverview() {
 	updatePerspectiveButton();
@@ -1909,7 +2136,7 @@ function renderTopicOverview() {
 		const branches = nodes.filter((node) => node.kind === "branch").length;
 		return h(
 			"section",
-			{ class: "tree-band", dataset: { tree: tree.id } },
+			{ class: tree.manual ? "tree-band is-manual" : "tree-band", dataset: { tree: tree.id } },
 			h(
 				"button",
 				{ class: "tree-band-head", type: "button", dataset: { bandHead: tree.id }, title: tree.title },
@@ -1917,6 +2144,7 @@ function renderTopicOverview() {
 				h(
 					"span",
 					{ class: "tree-band-meta" },
+					tree.manual ? h("span", { class: "tree-band-manual", text: "手动" }) : null,
 					h("span", { text: range }),
 					branches ? h("span", { text: `${branches} 个分支` }) : null,
 				),
@@ -1962,7 +2190,16 @@ function renderTopicOverview() {
 			h("h2", { text: "主题" }),
 			h("span", { class: "side-count", text: `${state.trees.length} 棵` }),
 			state.treesStale ? h("span", { class: "tree-stale", text: "旧算法结果，建议重新拆分" }) : null,
-			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点有后续的节点收起/展开；末节点点击进入（分支末节点只看该分支）；点泳道标题进入主题" }),
+			state.treesStaleOverrides ? h("span", { class: "tree-stale", text: `${state.treesStaleOverrides} 条人工调整已失效` }) : null,
+			state.treesOverrideCount
+				? h(
+						"button",
+						{ class: "tree-manual-btn", type: "button", title: "清除本会话的全部人工调整", onclick: openTreeResetConfirm },
+						`手动调整 ${state.treesOverrideCount} 处 · 恢复自动`,
+					)
+				: null,
+			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
+			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点有后续的节点收起/展开；末节点点击进入（分支末节点只看该分支）；右键节点手动调整；点泳道标题进入主题" }),
 		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
@@ -1998,6 +2235,20 @@ function renderTopicOverview() {
 		const bandHead = target?.closest(".tree-band-head");
 		if (target?.closest(".tree-node-group")) return; // 节点点击由各泳道 canvas 处理（高亮/二次进入）
 		if (bandHead) enterTree(bandHead.dataset.bandHead);
+	});
+	graph.addEventListener("contextmenu", (event) => {
+		const target = event.target instanceof Element ? event.target : null;
+		const group = target?.closest(".tree-node-group");
+		const bandHead = target?.closest(".tree-band-head");
+		if (group) {
+			event.preventDefault();
+			openTreeMenu(event.clientX, event.clientY, { treeId: group.dataset.tree, nodeKey: group.dataset.key });
+			return;
+		}
+		if (bandHead) {
+			event.preventDefault();
+			openTreeMenu(event.clientX, event.clientY, { treeId: bandHead.dataset.bandHead, nodeKey: null });
+		}
 	});
 }
 
@@ -3866,6 +4117,17 @@ document.addEventListener(
 	true,
 );
 
+// 主题树右键菜单：点菜单外关闭（pointerdown 捕获阶段，先于 click）
+document.addEventListener(
+	"pointerdown",
+	(e) => {
+		if (!state.treeMenu) return;
+		if (e.target instanceof Element && e.target.closest(".tree-menu")) return;
+		closeTreeMenu();
+	},
+	true,
+);
+
 // 点击菜单外关闭（用 composedPath 判断：节点可能在派发过程中被替换）
 document.addEventListener("click", (e) => {
 	if (!state.menuOpen) return;
@@ -4605,6 +4867,16 @@ el("back-main").addEventListener("click", () => {
 // 遮罩点击不关闭：详情弹窗仅由关闭按钮（dv-close）或行被过滤/折叠时自动收起
 document.addEventListener("keydown", (e) => {
 	if (e.key === "Escape") {
+		// 主题树右键菜单最上层
+		if (state.treeMenu) {
+			closeTreeMenu();
+			return;
+		}
+		// 恢复自动确认弹窗
+		if (document.querySelector(".tree-reset-confirm")) {
+			document.querySelector(".tree-reset-confirm").remove();
+			return;
+		}
 		// 覆盖确认弹窗（拆分完成）优先
 		if (!el("tree-confirm").hidden) {
 			closeTreeConfirm(true);
