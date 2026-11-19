@@ -301,6 +301,37 @@ function writeLines(file, lines) {
 		check("主题树：无结果返回空", state.getTopicTrees("pi", "no-such-session").trees.length === 0);
 	}
 
+	// ---- 主题树人工覆盖层：节点/树级覆盖、重拆保留、按范围清除 ----
+	{
+		state.replaceTopicTrees("pi", "overlay-session", {
+			version: "rules-v2",
+			trees: [
+				{ id: "t1", title: "登录", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "登录", score: 0 }, { key: "u1:user", qIndex: 1, kind: "chain", parent: "u0:user", label: "重试", score: 0.5 }] },
+				{ id: "t2", title: "图表", rootKey: "u2:user", nodes: [{ key: "u2:user", qIndex: 2, kind: "root", label: "图表", score: 0 }] },
+			],
+		});
+		check("覆盖层：初始为空", state.getTreeOverrides("pi", "overlay-session").nodes.length === 0 && state.getTreeOverrides("pi", "overlay-session").meta.length === 0);
+		const nodeOv = state.setTreeNodeOverride("pi", "overlay-session", "u1:user", { parentKey: "u2:user", treeId: "t2", kind: "branch" });
+		check("覆盖层：写入节点覆盖", nodeOv.parentKey === "u2:user" && nodeOv.treeId === "t2" && nodeOv.kind === "branch" && nodeOv.active === true, JSON.stringify(nodeOv));
+		const metaOv = state.setTreeMetaOverride("pi", "overlay-session", "t1", { title: "登录问题", hidden: true });
+		check("覆盖层：写入树级覆盖", metaOv.title === "登录问题" && metaOv.hidden === 1);
+		const ovRead = state.getTreeOverrides("pi", "overlay-session");
+		check("覆盖层：读回节点与树级", ovRead.nodes.length === 1 && ovRead.nodes[0].key === "u1:user" && ovRead.meta.length === 1 && ovRead.meta[0].title === "登录问题");
+		state.replaceTopicTrees("pi", "overlay-session", { version: "rules-v2", trees: [{ id: "t1", title: "登录", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "登录", score: 0 }] }] });
+		const ovAfterReplace = state.getTreeOverrides("pi", "overlay-session");
+		check("覆盖层：重拆底稿后覆盖保留", ovAfterReplace.nodes.length === 1 && ovAfterReplace.meta.length === 1);
+		check("覆盖层：清空字段后删除行", state.setTreeNodeOverride("pi", "overlay-session", "u1:user", { parentKey: null, treeId: null, kind: null }) === null && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0);
+		state.setTreeNodeOverride("pi", "overlay-session", "u0:user", { active: false });
+		state.setTreeNodeOverride("pi", "overlay-session", "u1:user", { treeId: "t2" });
+		const clearedKey = state.clearTreeOverrides("pi", "overlay-session", { key: "u0:user" });
+		check("覆盖层：按 key 清除", clearedKey.nodes === 1 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 1);
+		const clearedTree = state.clearTreeOverrides("pi", "overlay-session", { treeId: "t2" });
+		check("覆盖层：按 treeId 清除节点与树级", clearedTree.nodes === 1 && clearedTree.meta === 0 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0);
+		state.setTreeNodeOverride("pi", "overlay-session", "u0:user", { kind: "branch" });
+		const clearedAll = state.clearTreeOverrides("pi", "overlay-session");
+		check("覆盖层：清空整个会话", clearedAll.nodes === 1 && clearedAll.meta === 1 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0 && state.getTreeOverrides("pi", "overlay-session").meta.length === 0);
+	}
+
 	state.close();
 	check("close：重复调用安全", (() => {
 		state.close();

@@ -698,6 +698,65 @@ async function stopServer(child) {
 		check("prefs/session：重启后仍持久", sessionAfterRestart.threadId === "thread-x" && sessionAfterRestart.mode === "forward" && sessionAfterRestart.contextIds?.length === 2, JSON.stringify(sessionAfterRestart));
 		await prefsServer2.close();
 
+		// ---- S2b：主题树人工覆盖 API（PATCH/DELETE/RESET + GET 合成）----
+		const overlayAgent = path.join(tmp, "overlay-agent");
+		fs.mkdirSync(path.join(overlayAgent, "chats"), { recursive: true });
+		const overlaySeed = openStateDb({ agentDir: overlayAgent, chatDir: path.join(overlayAgent, "chats") });
+		overlaySeed.replaceTopicTrees("pi", "overlay-session", {
+			version: "rules-v2",
+			trees: [
+				{
+					id: "t1",
+					title: "登录",
+					rootKey: "n1",
+					nodes: [
+						{ key: "n1", qIndex: 0, kind: "root", label: "登录", score: 0 },
+						{ key: "n2", qIndex: 1, kind: "chain", parent: "n1", label: "重试", score: 0.5 },
+						{ key: "n3", qIndex: 2, kind: "branch", parent: "n2", label: "换账号", score: 0.4 },
+					],
+				},
+				{ id: "t2", title: "图表", rootKey: "n4", nodes: [{ key: "n4", qIndex: 3, kind: "root", label: "图表", score: 0 }] },
+			],
+		});
+		overlaySeed.close();
+		const overlayServer = await createTrajectoryServer({ scope: "all", webDir: WEB, sessionsRoot, codexRoot, port: 0, chat: false, agentDir: overlayAgent });
+		const overlayBase = `${overlayServer.url}api/trees`;
+		const overlayGet = async () => (await fetch(`${overlayBase}?source=pi&session=overlay-session`)).json();
+		const overlayPatch = (pathname, body) =>
+			fetch(`${overlayBase}/${pathname}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+		const overlayReset = (body) =>
+			fetch(`${overlayBase}/reset`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+		const seeded = await overlayGet();
+		check("覆盖 API：GET 返回底稿", seeded.trees.length === 2 && seeded.overrideCount?.nodes === 0, JSON.stringify(seeded.overrideCount));
+		const reparentRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n3", parentKey: "n1" });
+		const reparentBody = await reparentRes.json();
+		const reparentNode = reparentBody.trees?.find((t) => t.id === "t1")?.nodes?.find((n) => n.key === "n3");
+		check("覆盖 API：改父成功并返回合成结果", reparentRes.status === 200 && reparentNode?.parent === "n1" && reparentNode?.manual === true, JSON.stringify(reparentBody).slice(0, 160));
+		const badParentRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n1", parentKey: "n3" });
+		check("覆盖 API：更晚的父节点 400", badParentRes.status === 400 && (await badParentRes.json()).reason === "parent-not-earlier", String(badParentRes.status));
+		const missingNodeRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "nope", parentKey: "n1" });
+		check("覆盖 API：未知节点 400", missingNodeRes.status === 400, String(missingNodeRes.status));
+		const unknownFieldRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n3", nope: 1 });
+		check("覆盖 API：未知字段 400", unknownFieldRes.status === 400, String(unknownFieldRes.status));
+		const newTreeRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n3", treeId: "__new__" });
+		const newTreeBody = await newTreeRes.json();
+		check("覆盖 API：拆分为新树", newTreeRes.status === 200 && newTreeBody.trees.some((t) => t.id.startsWith("manual-") && t.manual === true), JSON.stringify(newTreeBody.trees?.map((t) => t.id)));
+		const metaRes = await overlayPatch("meta", { source: "pi", sessionId: "overlay-session", treeId: "t2", title: "图表性能" });
+		const metaBody = await metaRes.json();
+		check("覆盖 API：重命名主题", metaRes.status === 200 && metaBody.trees.find((t) => t.id === "t2")?.title === "图表性能");
+		const resetKeyRes = await overlayReset({ source: "pi", sessionId: "overlay-session", key: "n3" });
+		const resetKeyBody = await resetKeyRes.json();
+		const resetNode = resetKeyBody.trees?.find((t) => t.id === "t1")?.nodes?.find((n) => n.key === "n3");
+		check("覆盖 API：恢复单节点（覆盖删除，底稿不变）", resetKeyRes.status === 200 && resetNode?.parent === "n2" && resetNode?.manual === undefined, JSON.stringify(resetKeyBody).slice(0, 160));
+		const resetAllRes = await overlayReset({ source: "pi", sessionId: "overlay-session" });
+		const resetAllBody = await resetAllRes.json();
+		check("覆盖 API：恢复全部（标题回到底稿）", resetAllRes.status === 200 && resetAllBody.trees.find((t) => t.id === "t2")?.title === "图表", JSON.stringify(resetAllBody.trees?.map((t) => t.title)));
+		const noTreesPatch = await overlayPatch("node", { source: "pi", sessionId: "no-such-session", key: "n1", parentKey: null });
+		check("覆盖 API：未拆分时 409", noTreesPatch.status === 409, String(noTreesPatch.status));
+		const badMethod = await fetch(`${overlayBase}/node`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+		check("覆盖 API：node 不支持 POST（405）", badMethod.status === 405, String(badMethod.status));
+		await overlayServer.close();
+
 		// ---- P2：分离模式裁剪能力协商（无进程内 hooks，经 console-bridge /crop 回调）----
 		const { createConsoleBridge, canonicalSessionFile: cropCanonical } = await import(
 			pathToFileURL(path.join(ROOT, "trajectory-web", "server", "console-bridge.mjs")).href

@@ -37,6 +37,7 @@ import { listSessions, findSession, dropSessionCache, DEFAULT_SESSIONS_ROOT, LIV
 import { listCodexSessions, readCodexSession, readGuardianApproval, DEFAULT_CODEX_ROOT } from "./codex.mjs";
 import { scanToolOrigins } from "./tool-origins.mjs";
 import { splitTopicTrees, TOPIC_TREE_VERSION } from "./topic-tree.mjs";
+import { applyTreeOverrides, validateNodeOverride } from "./tree-overrides.mjs";
 
 /** 主题拆分任务（只在内存；取消即丢弃，成功才在一个事务里落库）。 */
 const treeJobs = new Map();
@@ -673,6 +674,14 @@ export function createTrajectoryServer(options) {
 		"/api/chat/forward",
 	]);
 
+	/** 主题树读取：底稿 + 人工覆盖层，供 GET 与写接口复用。 */
+	const topicTreePayload = (sourceId, treeSession) => {
+		const base = stateDb.getTopicTrees(sourceId, treeSession);
+		const overrides = stateDb.getTreeOverrides(sourceId, treeSession);
+		const applied = applyTreeOverrides(base, overrides);
+		return { ...applied, currentVersion: TOPIC_TREE_VERSION, overrideCount: { nodes: overrides.nodes.length, meta: overrides.meta.length } };
+	};
+
 	const server = createServer(async (req, res) => {
 		try {
 			let url;
@@ -685,7 +694,13 @@ export function createTrajectoryServer(options) {
 			const pathname = url.pathname;
 			const isChatPrefix = pathname.startsWith("/api/chat/");
 			const isKnowledgeWrite = pathname === "/api/knowledge/collection" || pathname === "/api/knowledge/note";
-			const isTreeWrite = pathname === "/api/trees/split" || pathname === "/api/trees/cancel" || pathname === "/api/trees/commit";
+			const isTreeWrite =
+				pathname === "/api/trees/split" ||
+				pathname === "/api/trees/cancel" ||
+				pathname === "/api/trees/commit" ||
+				pathname === "/api/trees/node" ||
+				pathname === "/api/trees/meta" ||
+				pathname === "/api/trees/reset";
 			const gate = requestGate(
 				req,
 				isChatPrefix,
@@ -712,8 +727,8 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 			} else if (req.method === "PATCH" || req.method === "DELETE") {
-				// 只有知识库支持 PATCH/DELETE（重命名、删除目录与笔记）
-				if (!isKnowledgeWrite) {
+				// 知识库与主题树人工覆盖支持 PATCH/DELETE
+				if (!isKnowledgeWrite && !isTreeWrite) {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
 				}
@@ -753,7 +768,154 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 				try {
-					sendJson(res, 200, { ...stateDb.getTopicTrees(src.id, treeSession), currentVersion: TOPIC_TREE_VERSION });
+					sendJson(res, 200, topicTreePayload(src.id, treeSession));
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/node") {
+				// 人工修正：改父 / 移树 / 改 kind / 移出主题（PATCH）；恢复单节点（DELETE）
+				if (req.method !== "PATCH" && req.method !== "DELETE") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				const sourceId = typeof body?.source === "string" ? body.source : "";
+				const sessionId = typeof body?.sessionId === "string" ? body.sessionId : typeof body?.session === "string" ? body.session : "";
+				const key = typeof body?.key === "string" ? body.key : "";
+				if (!sourceId || !sessionId || !key) {
+					sendJson(res, 400, { error: "缺少 source、sessionId 或 key" });
+					return;
+				}
+				try {
+					if (req.method === "DELETE") {
+						const cleared = stateDb.clearTreeOverrides(sourceId, sessionId, { key });
+						sendJson(res, 200, { ok: true, cleared, ...topicTreePayload(sourceId, sessionId) });
+						return;
+					}
+					const base = stateDb.getTopicTrees(sourceId, sessionId);
+					if (!base.trees.length) {
+						sendJson(res, 409, { error: "尚未拆分主题，无法人工调整" });
+						return;
+					}
+					const patch = {};
+					for (const field of ["parentKey", "treeId", "kind", "active"]) {
+						if (Object.prototype.hasOwnProperty.call(body, field)) patch[field] = body[field];
+					}
+					const allowed = new Set(["source", "sessionId", "session", "key", ...Object.keys(patch)]);
+					if (Object.keys(body).some((field) => !allowed.has(field))) {
+						sendJson(res, 400, { error: "包含未知字段" });
+						return;
+					}
+					if (!Object.keys(patch).length) {
+						sendJson(res, 400, { error: "没有要修改的字段" });
+						return;
+					}
+					if (patch.treeId === "__new__") patch.treeId = `manual-${Date.now().toString(36)}`;
+					const checked = validateNodeOverride(base, { key, ...patch });
+					if (!checked.ok) {
+						sendJson(res, 400, { error: `人工调整不合法：${checked.reason}`, reason: checked.reason });
+						return;
+					}
+					const stored = stateDb.setTreeNodeOverride(sourceId, sessionId, key, patch);
+					sendJson(res, 200, { ok: true, override: stored, ...topicTreePayload(sourceId, sessionId) });
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/meta") {
+				// 人工修正：重命名 / 隐藏主题
+				if (req.method !== "PATCH") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				const sourceId = typeof body?.source === "string" ? body.source : "";
+				const sessionId = typeof body?.sessionId === "string" ? body.sessionId : typeof body?.session === "string" ? body.session : "";
+				const treeId = typeof body?.treeId === "string" ? body.treeId : "";
+				if (!sourceId || !sessionId || !treeId) {
+					sendJson(res, 400, { error: "缺少 source、sessionId 或 treeId" });
+					return;
+				}
+				if (Object.prototype.hasOwnProperty.call(body, "title") && body.title != null && typeof body.title !== "string") {
+					sendJson(res, 400, { error: "title 必须是字符串" });
+					return;
+				}
+				if (Object.prototype.hasOwnProperty.call(body, "hidden") && typeof body.hidden !== "boolean") {
+					sendJson(res, 400, { error: "hidden 必须是布尔值" });
+					return;
+				}
+				try {
+					const payload = topicTreePayload(sourceId, sessionId);
+					if (!payload.trees.some((tree) => tree.id === treeId)) {
+						sendJson(res, 404, { error: "主题不存在" });
+						return;
+					}
+					const patch = {};
+					if (Object.prototype.hasOwnProperty.call(body, "title")) patch.title = body.title;
+					if (Object.prototype.hasOwnProperty.call(body, "hidden")) patch.hidden = body.hidden;
+					if (!Object.keys(patch).length) {
+						sendJson(res, 400, { error: "没有要修改的字段" });
+						return;
+					}
+					stateDb.setTreeMetaOverride(sourceId, sessionId, treeId, patch);
+					sendJson(res, 200, { ok: true, ...topicTreePayload(sourceId, sessionId) });
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/reset") {
+				// 恢复自动：按 key / treeId 清除人工覆盖；都不传则清空整个会话
+				if (req.method !== "POST") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
+					return;
+				}
+				const sourceId = typeof body?.source === "string" ? body.source : "";
+				const sessionId = typeof body?.sessionId === "string" ? body.sessionId : typeof body?.session === "string" ? body.session : "";
+				if (!sourceId || !sessionId) {
+					sendJson(res, 400, { error: "缺少 source 或 sessionId" });
+					return;
+				}
+				try {
+					const filter = {};
+					if (typeof body.key === "string" && body.key) filter.key = body.key;
+					if (typeof body.treeId === "string" && body.treeId) filter.treeId = body.treeId;
+					const cleared = stateDb.clearTreeOverrides(sourceId, sessionId, filter);
+					sendJson(res, 200, { ok: true, cleared, ...topicTreePayload(sourceId, sessionId) });
 				} catch (err) {
 					sendJson(res, 400, { error: err.message });
 				}

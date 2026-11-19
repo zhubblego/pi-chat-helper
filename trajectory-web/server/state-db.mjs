@@ -148,6 +148,31 @@ CREATE TABLE IF NOT EXISTS conv_tree_node (
 );
 
 CREATE INDEX IF NOT EXISTS idx_conv_tree_node_tree ON conv_tree_node(source, session_id, tree_id);
+
+-- 人工修正覆盖层：按节点 key 存，重拆底稿时保留；NULL 表示跟随底稿
+CREATE TABLE IF NOT EXISTS conv_tree_override (
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	node_key TEXT NOT NULL,
+	tree_id TEXT,
+	parent_key TEXT,
+	kind TEXT,
+	active INTEGER NOT NULL DEFAULT 1,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (source, session_id, node_key)
+);
+
+-- 树级覆盖：标题 / 人工树 / 隐藏
+CREATE TABLE IF NOT EXISTS conv_tree_meta_override (
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	tree_id TEXT NOT NULL,
+	title TEXT,
+	manual INTEGER NOT NULL DEFAULT 0,
+	hidden INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (source, session_id, tree_id)
+);
 `;
 
 function isPlainObject(value) {
@@ -931,6 +956,116 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		});
 	}
 
+	/** 读取某会话的人工覆盖层（节点级 + 树级）。 */
+	function getTreeOverrides(source, sessionId) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		const nodes = db
+			.prepare(
+				"SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? ORDER BY node_key ASC",
+			)
+			.all(src, sid)
+			.map((row) => ({ key: row.key, treeId: row.treeId ?? null, parentKey: row.parentKey ?? null, kind: row.kind ?? null, active: Boolean(row.active), updatedAt: row.updatedAt }));
+		const meta = db
+			.prepare(
+				"SELECT tree_id AS treeId, title, manual, hidden, updated_at AS updatedAt FROM conv_tree_meta_override WHERE source = ? AND session_id = ? ORDER BY tree_id ASC",
+			)
+			.all(src, sid)
+			.map((row) => ({ treeId: row.treeId, title: row.title ?? null, manual: Boolean(row.manual), hidden: Boolean(row.hidden), updatedAt: row.updatedAt }));
+		return { nodes, meta };
+	}
+
+	function getTreeNodeOverride(source, sessionId, key) {
+		assertOpen();
+		const row = db
+			.prepare("SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?")
+			.get(normalizeSource(source), normalizeSessionId(sessionId), String(key));
+		return row ? { key: row.key, treeId: row.treeId ?? null, parentKey: row.parentKey ?? null, kind: row.kind ?? null, active: Boolean(row.active), updatedAt: row.updatedAt } : null;
+	}
+
+	/** 写/改一条节点覆盖（只更新传入的字段；全部清空后删除行）。 */
+	function setTreeNodeOverride(source, sessionId, key, patch = {}) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		if (!isNonEmptyString(key)) throw new TypeError("key 需为非空字符串");
+		const current = getTreeNodeOverride(src, sid, key);
+		const clean = (value, max) => {
+			if (value == null) return null;
+			const text = String(value).trim().slice(0, max);
+			return text || null;
+		};
+		const next = {
+			treeId: Object.prototype.hasOwnProperty.call(patch, "treeId") ? clean(patch.treeId, 120) : current?.treeId ?? null,
+			parentKey: Object.prototype.hasOwnProperty.call(patch, "parentKey") ? clean(patch.parentKey, 200) : current?.parentKey ?? null,
+			kind: Object.prototype.hasOwnProperty.call(patch, "kind") ? clean(patch.kind, 20) : current?.kind ?? null,
+			active: Object.prototype.hasOwnProperty.call(patch, "active") ? (patch.active ? 1 : 0) : current ? (current.active ? 1 : 0) : 1,
+		};
+		const timestamp = currentIso(now);
+		if (!next.treeId && !next.parentKey && !next.kind && next.active === 1) {
+			db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?").run(src, sid, key);
+			return null;
+		}
+		db.prepare(
+			`INSERT INTO conv_tree_override (source, session_id, node_key, tree_id, parent_key, kind, active, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(source, session_id, node_key) DO UPDATE SET
+			   tree_id = excluded.tree_id, parent_key = excluded.parent_key, kind = excluded.kind, active = excluded.active, updated_at = excluded.updated_at`,
+		).run(src, sid, String(key), next.treeId, next.parentKey, next.kind, next.active, timestamp);
+		return getTreeNodeOverride(src, sid, key);
+	}
+
+	/** 写/改一条树级覆盖（标题 / 人工标记 / 隐藏；全部清空后删除行）。 */
+	function setTreeMetaOverride(source, sessionId, treeId, patch = {}) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		if (!isNonEmptyString(treeId)) throw new TypeError("treeId 需为非空字符串");
+		const current = db
+			.prepare("SELECT title, manual, hidden FROM conv_tree_meta_override WHERE source = ? AND session_id = ? AND tree_id = ?")
+			.get(src, sid, treeId);
+		const next = {
+			title: Object.prototype.hasOwnProperty.call(patch, "title") ? (patch.title == null ? null : String(patch.title).trim().slice(0, 120) || null) : current?.title ?? null,
+			manual: Object.prototype.hasOwnProperty.call(patch, "manual") ? (patch.manual ? 1 : 0) : current?.manual ?? 0,
+			hidden: Object.prototype.hasOwnProperty.call(patch, "hidden") ? (patch.hidden ? 1 : 0) : current?.hidden ?? 0,
+		};
+		if (!next.title && !next.manual && !next.hidden) {
+			db.prepare("DELETE FROM conv_tree_meta_override WHERE source = ? AND session_id = ? AND tree_id = ?").run(src, sid, treeId);
+			return null;
+		}
+		db.prepare(
+			`INSERT INTO conv_tree_meta_override (source, session_id, tree_id, title, manual, hidden, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(source, session_id, tree_id) DO UPDATE SET
+			   title = excluded.title, manual = excluded.manual, hidden = excluded.hidden, updated_at = excluded.updated_at`,
+		).run(src, sid, treeId, next.title, next.manual, next.hidden, currentIso(now));
+		return { treeId, ...next };
+	}
+
+	/**
+	 * 清除人工覆盖：key → 单节点；treeId → 该树相关的节点覆盖与树级覆盖；都不传 → 清空整个会话。
+	 */
+	function clearTreeOverrides(source, sessionId, filter = {}) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		return transaction(() => {
+			let nodes = 0;
+			let meta = 0;
+			if (filter.key) {
+				nodes = db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?").run(src, sid, String(filter.key)).changes;
+			} else if (filter.treeId) {
+				nodes = db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND tree_id = ?").run(src, sid, String(filter.treeId)).changes;
+				meta = db.prepare("DELETE FROM conv_tree_meta_override WHERE source = ? AND session_id = ? AND tree_id = ?").run(src, sid, String(filter.treeId)).changes;
+			} else {
+				nodes = db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ?").run(src, sid).changes;
+				meta = db.prepare("DELETE FROM conv_tree_meta_override WHERE source = ? AND session_id = ?").run(src, sid).changes;
+			}
+			return { nodes, meta };
+		});
+	}
+
 	function getTopicTrees(source, sessionId) {
 		assertOpen();
 		const src = normalizeSource(source);
@@ -1153,6 +1288,10 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		getKnowledgeNote,
 		replaceTopicTrees,
 		getTopicTrees,
+		getTreeOverrides,
+		setTreeNodeOverride,
+		setTreeMetaOverride,
+		clearTreeOverrides,
 		createKnowledgeCollection,
 		renameKnowledgeCollection,
 		deleteKnowledgeCollection,
