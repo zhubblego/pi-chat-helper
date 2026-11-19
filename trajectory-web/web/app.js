@@ -1125,7 +1125,7 @@ function updatePerspectiveButton() {
 	const opt = PERSPECTIVE_OPTIONS.find((o) => o.value === state.perspective) ?? PERSPECTIVE_OPTIONS[0];
 	const tree = state.treeId ? state.trees.find((item) => item.id === state.treeId) : null;
 	const inTopics = state.treeOverview || Boolean(tree) || state.treeArchive;
-	el("perspective-label").textContent = inTopics ? "视图 · 主题" : "视图";
+	el("perspective-label").textContent = "视图";
 	el("perspective-btn").title = tree
 		? `当前主题：${tree.title}（点开切换）`
 		: state.treeArchive
@@ -4204,13 +4204,10 @@ el("perspective-menu").addEventListener("click", (e) => {
 	e.stopPropagation();
 	const parent = e.target.closest(".perspective-parent");
 	if (parent) {
-		// 一级：点谁就切到谁的视图（通用 / 主题），菜单保持打开，方便接着选视角
-		const mode = parent.dataset.mode;
-		applyViewMode(mode);
-		// 切层后重建菜单：二级的勾选要反映新层级 + 记住的视角
-		renderPerspectiveMenu();
-		const wrap = el("perspective-menu").querySelector(`.perspective-parent[data-mode="${mode}"]`)?.closest(".perspective-sub");
-		setPerspectiveSubOpen(wrap, true);
+		// 一级：点谁就切到谁的视图（通用 / 主题），并关闭菜单
+		applyViewMode(parent.dataset.mode);
+		setPerspectiveMenuOpen(false);
+		el("perspective-btn").focus();
 		return;
 	}
 	const archive = e.target.closest("button[data-archive]");

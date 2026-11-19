@@ -819,7 +819,8 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("renderTopicOverview") &&
 			appSource.includes("function applyViewMode(") &&
 			appSource.includes("function setViewPerspective(") &&
-			appSource.includes("applyViewMode(mode)") &&
+			appSource.includes("applyViewMode(parent.dataset.mode)") &&
+			appSource.includes("setPerspectiveMenuOpen(false)") &&
 			appSource.includes("setViewPerspective(item.dataset.perspective)") &&
 			appSource.includes("renderPerspectiveMenu();") &&
 			appSource.includes("perspective-submenu") &&
