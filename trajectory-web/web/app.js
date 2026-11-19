@@ -1629,7 +1629,70 @@ function renderEvent(ev, terms = [], cropped = false) {
 	);
 }
 
-/** 主题总览（网格卡片）：一棵树一张卡，点卡片进入树内轨迹。 */
+/** 主题卡片的迷你结构图：横向按轮次位置，纵向按链/分支车道画点与连线。 */
+function treeMiniMap(tree, maxQ) {
+	const NS = "http://www.w3.org/2000/svg";
+	const nodes = tree.nodes ?? [];
+	const W = 200;
+	const pad = 4;
+	const byKey = new Map(nodes.map((node) => [node.key, node]));
+	const lanes = new Map();
+	const laneOf = (node) => {
+		if (lanes.has(node.key)) return lanes.get(node.key);
+		const parent = node.parent ? byKey.get(node.parent) : null;
+		const base = parent ? laneOf(parent) : -1;
+		const lane = node.kind === "branch" && parent ? base + 1 : Math.max(base, 0);
+		const capped = Math.min(lane, 4);
+		lanes.set(node.key, capped);
+		return capped;
+	};
+	let maxLane = 0;
+	for (const node of nodes) maxLane = Math.max(maxLane, laneOf(node));
+	const H = 10 + maxLane * 6;
+	const span = Math.max(1, maxQ);
+	const x = (qIndex) => pad + (Math.max(0, qIndex) / span) * (W - pad * 2);
+	const y = (lane) => 6 + lane * (maxLane ? (H - 12) / maxLane : 0);
+	const svg = document.createElementNS(NS, "svg");
+	svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+	svg.setAttribute("class", "tree-card-map");
+	svg.setAttribute("aria-hidden", "true");
+	const edgeColor = "currentColor";
+	for (const node of nodes) {
+		const parent = node.parent ? byKey.get(node.parent) : null;
+		if (!parent) continue;
+		const line = document.createElementNS(NS, "path");
+		const x1 = x(parent.qIndex);
+		const y1 = y(laneOf(parent));
+		const x2 = x(node.qIndex);
+		const y2 = y(laneOf(node));
+		line.setAttribute("d", `M${x1.toFixed(1)} ${y1.toFixed(1)}L${x2.toFixed(1)} ${y2.toFixed(1)}`);
+		line.setAttribute("class", node.kind === "branch" ? "tree-map-edge is-branch" : "tree-map-edge");
+		line.setAttribute("stroke", edgeColor);
+		svg.append(line);
+	}
+	for (const node of nodes) {
+		const circle = document.createElementNS(NS, "circle");
+		circle.setAttribute("cx", x(node.qIndex).toFixed(1));
+		circle.setAttribute("cy", y(laneOf(node)).toFixed(1));
+		circle.setAttribute("r", node.kind === "branch" ? "1.6" : "1.8");
+		circle.setAttribute("class", node.kind === "branch" ? "tree-map-node is-branch" : "tree-map-node");
+		const title = document.createElementNS(NS, "title");
+		title.textContent = `第 ${node.qIndex + 1} 轮${node.kind === "branch" ? "（分支）" : ""}：${node.label ?? ""}`;
+		circle.append(title);
+		svg.append(circle);
+	}
+	return svg;
+}
+
+/** 轮次骨架条：属于本树的轮次填色，留空的表示被别的树占了。 */
+function treeSkeleton(tree, maxQ) {
+	const owned = new Set((tree.nodes ?? []).map((node) => node.qIndex));
+	const bar = h("span", { class: "tree-card-skel", "aria-hidden": "true" });
+	for (let i = 0; i <= maxQ; i++) bar.append(h("span", { class: owned.has(i) ? "is-on" : "" }));
+	return bar;
+}
+
+/** 主题总览（网格卡片）：一棵树一张卡，含迷你结构图 + 轮次骨架，点卡片进入树内轨迹。 */
 function renderTopicOverview() {
 	updatePerspectiveButton();
 	if (!state.trees.length) {
@@ -1643,15 +1706,22 @@ function renderTopicOverview() {
 		);
 		return;
 	}
+	let maxQ = 0;
+	for (const tree of state.trees) for (const node of tree.nodes ?? []) maxQ = Math.max(maxQ, node.qIndex);
 	const cards = state.trees.map((tree) => {
-		const first = tree.nodes[0];
-		const last = tree.nodes[tree.nodes.length - 1];
-		const range = first && last ? `${first.qIndex + 1}–${last.qIndex + 1} 轮` : `${tree.nodes.length} 轮`;
-		const branches = tree.nodes.filter((node) => node.kind === "branch").length;
+		const nodes = tree.nodes ?? [];
+		const first = nodes[0];
+		const last = nodes[nodes.length - 1];
+		const lo = first ? first.qIndex + 1 : 0;
+		const hi = last ? last.qIndex + 1 : 0;
+		const range = lo === hi ? `第 ${lo} 轮` : `${nodes.length} 轮（${lo}–${hi} 区间）`;
+		const branches = nodes.filter((node) => node.kind === "branch").length;
 		return h(
 			"button",
 			{ class: "tree-card", type: "button", dataset: { tree: tree.id }, title: tree.title },
 			h("span", { class: "tree-card-title", text: tree.title }),
+			treeMiniMap(tree, maxQ),
+			treeSkeleton(tree, maxQ),
 			h(
 				"span",
 				{ class: "tree-card-meta" },
@@ -1694,8 +1764,7 @@ function summaryZoneInfo() {
 
 /** 点「已压缩」→ 展开对应轮次并闪一下压缩摘要行。 */
 function revealSummary(compId) {
-	const event = findEvent(compId);
-	if (!event) return;
+	if (!findEvent(compId)) return;
 	const q = (state.data?.questions ?? []).find((item) => (item.events ?? []).some((ev) => ev.id === compId));
 	if (!q) return;
 	if (state.folded.has(q.index)) {

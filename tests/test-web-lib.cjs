@@ -829,6 +829,11 @@ const check = (label, cond, extra = "") => {
 			/z-index:\s*2;[\s\S]{0,200}?tree-crumb|tree-crumb[\s\S]{0,200}?z-index:\s*2/.test(styleSource) &&
 			appSource.includes("tree-card") &&
 			styleSource.includes(".tree-grid") &&
+			appSource.includes("function treeMiniMap(") &&
+			appSource.includes("function treeSkeleton(") &&
+			appSource.includes("区间）") &&
+			styleSource.includes(".tree-map-edge.is-branch") &&
+			styleSource.includes(".tree-card-skel") &&
 			!appSource.includes("pi-subagents"),
 	);
 
