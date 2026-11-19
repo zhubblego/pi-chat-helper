@@ -1224,18 +1224,33 @@ function openTreeArchive() {
 	});
 }
 
-/** 收集某个分支节点及其所有后代（按 parent 链）。 */
+/**
+ * 分支范围：从该分支所在的侧枝根一路到点击节点（含中间链式祖先，如 47 的父节点 34），
+ * 再带上点击节点的所有后代；不包含兄弟分支。
+ */
 function branchScopeKeys(tree, branchKey) {
-	const byKey = new Map((tree?.nodes ?? []).map((node) => [node.key, node]));
-	const keys = [];
+	const layout = treeBranchLayout(tree);
+	const byKey = layout.byKey;
+	const clicked = byKey.get(branchKey);
+	if (!clicked) return { keys: [], qIndex: null };
+	const keys = new Set();
+	let cursor = clicked;
+	while (cursor) {
+		keys.add(cursor.key);
+		const parent = cursor.parent ? byKey.get(cursor.parent) : null;
+		// 停在主线节点（不属于任何侧枝层）；这样 34 这类分支祖先会被带上，而主线不被带进来
+		if (!parent || !layout.colorRoot.get(parent.key)) break;
+		cursor = parent;
+	}
 	const walk = (key) => {
-		const node = byKey.get(key);
-		if (!node) return;
-		keys.push(node.key);
-		for (const child of tree.nodes) if (child.parent === key) walk(child.key);
+		for (const child of tree.nodes ?? []) {
+			if (child.parent !== key || keys.has(child.key)) continue;
+			keys.add(child.key);
+			walk(child.key);
+		}
 	};
 	walk(branchKey);
-	return { keys, qIndex: byKey.get(branchKey)?.qIndex ?? null };
+	return { keys: [...keys], qIndex: clicked.qIndex };
 }
 
 function enterTree(treeId, round = null, branchKey = null) {
@@ -1743,22 +1758,15 @@ const TREE_LANE_H = 17;
 const TREE_ARC_H = 10;
 const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
-function treeCanvas(tree) {
-	const NS = "http://www.w3.org/2000/svg";
+/**
+ * 计算主题图的分支层与颜色归属（渲染和「点分支看范围」共用同一套规则）。
+ * 规则：单链分支沿用父层；同一父节点下出现多个 branch 子节点时才拆新层，
+ * 并列兄弟按顺序紧挨着排。
+ */
+function treeBranchLayout(tree) {
 	const nodes = tree.nodes ?? [];
 	const byKey = new Map(nodes.map((node) => [node.key, node]));
 	const ordered = [...nodes].sort((a, b) => a.qIndex - b.qIndex);
-	const childrenOf = new Map();
-	for (const node of nodes) {
-		if (!node.parent) continue;
-		if (!childrenOf.has(node.parent)) childrenOf.set(node.parent, []);
-		childrenOf.get(node.parent).push(node.key);
-	}
-
-	// B 语义：主线＝chain 节点按时间成线。
-	// 分支只在「同一个父节点下出现多个 branch 子节点」时才拆新层：
-	//   - 单链延续（22→24→27）沿用父分支的层与色；
-	//   - 并列兄弟（37、47）各自占一层，后一个紧挨前一个下面，不跨其它分支的层。
 	const branchChildren = new Map();
 	for (const node of ordered) {
 		if (node.kind !== "branch" || !node.parent) continue;
@@ -1775,8 +1783,7 @@ function treeCanvas(tree) {
 			continue;
 		}
 		const siblings = node.parent ? branchChildren.get(node.parent) ?? [] : [];
-		const first = siblings[0] === node.key;
-		if (first && parentBranch) {
+		if (siblings[0] === node.key && parentBranch) {
 			colorRoot.set(node.key, parentBranch);
 			continue;
 		}
@@ -1786,7 +1793,19 @@ function treeCanvas(tree) {
 		const insertAt = previousRoot ? lanes.indexOf(previousRoot) + 1 : parentBranch ? lanes.indexOf(parentBranch) + 1 : 1;
 		lanes.splice(Math.max(1, insertAt), 0, node.key);
 	}
-	const colorRoots = lanes.slice(1);
+	return { nodes, byKey, ordered, colorRoot, colorRoots: lanes.slice(1) };
+}
+
+function treeCanvas(tree) {
+	const NS = "http://www.w3.org/2000/svg";
+	const { nodes, byKey, ordered, colorRoot, colorRoots } = treeBranchLayout(tree);
+	const childrenOf = new Map();
+	for (const node of nodes) {
+		if (!node.parent) continue;
+		if (!childrenOf.has(node.parent)) childrenOf.set(node.parent, []);
+		childrenOf.get(node.parent).push(node.key);
+	}
+
 	const laneOfRoot = new Map(colorRoots.map((root, index) => [root, index + 1]));
 	const colorOf = new Map(colorRoots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
 	const roots = colorRoots;
@@ -1799,7 +1818,6 @@ function treeCanvas(tree) {
 		return root ? colorOf.get(root) ?? null : null;
 	};
 
-	// 每条层上按轮次排序，用于区分「相邻连续」与「跨节点回接」的边
 	const laneOrder = new Map();
 	for (const node of ordered) {
 		const lane = laneOf(node);
