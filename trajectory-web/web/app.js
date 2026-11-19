@@ -1660,18 +1660,8 @@ function treeCanvas(tree) {
 		childrenOf.get(node.parent).push(node.key);
 	}
 
-	// B 语义：主线＝chain 节点按时间成线；每个分支节点开一条侧枝（其子节点沿用该侧枝）
-	const branchRoot = new Map();
-	for (const node of nodes) {
-		const parent = node.parent ? byKey.get(node.parent) : null;
-		const root = node.kind === "branch" ? node.key : parent ? (branchRoot.get(parent.key) ?? null) : null;
-		branchRoot.set(node.key, root);
-	}
-	const roots = [...new Set([...branchRoot.values()].filter(Boolean))].sort(
-		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
-	);
-	const laneOfBranch = new Map(roots.map((root, index) => [root, index + 1]));
-	// 颜色按「子树」：从主干分出的第一条分支定色，挂在它下面的子分支继承同一颜色
+	// B 语义：主线＝chain 节点按时间成线；从主干分出的第一条分支开一条侧枝，子分支沿用同一条
+	// 子树（从主干分出的第一条分支）同时决定「层」和「颜色」：子分支沿用同一层同一色
 	const colorRoot = new Map();
 	for (const node of ordered) {
 		const parent = node.parent ? byKey.get(node.parent) : null;
@@ -1681,11 +1671,13 @@ function treeCanvas(tree) {
 	const colorRoots = [...new Set([...colorRoot.values()].filter(Boolean))].sort(
 		(a, b) => (byKey.get(a)?.qIndex ?? 0) - (byKey.get(b)?.qIndex ?? 0),
 	);
+	const laneOfRoot = new Map(colorRoots.map((root, index) => [root, index + 1]));
 	const colorOf = new Map(colorRoots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
 	const laneOf = (node) => {
-		const root = branchRoot.get(node.key);
-		return root ? laneOfBranch.get(root) ?? 1 : 0;
+		const root = colorRoot.get(node.key);
+		return root ? laneOfRoot.get(root) ?? 1 : 0;
 	};
+	const roots = colorRoots;
 	const colorFor = (node) => {
 		const root = colorRoot.get(node.key);
 		return root ? colorOf.get(root) ?? null : null;
@@ -1732,7 +1724,7 @@ function treeCanvas(tree) {
 		path.setAttribute("class", sameLane ? "tree-edge is-trunk" : "tree-edge is-branch");
 		path.dataset.to = node.key;
 		path.dataset.from = parent.key;
-		path.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		path.dataset.branchRoot = colorRoot.get(node.key) ?? "";
 		const color = colorFor(node);
 		if (color) path.style.stroke = color;
 		svg.append(path);
@@ -1747,7 +1739,7 @@ function treeCanvas(tree) {
 		g.dataset.kind = node.kind;
 		g.dataset.key = node.key;
 		g.dataset.parent = node.parent ?? "";
-		g.dataset.branchRoot = branchRoot.get(node.key) ?? "";
+		g.dataset.branchRoot = colorRoot.get(node.key) ?? "";
 		g.dataset.parentRound = node.parent && byKey.get(node.parent) ? String(byKey.get(node.parent).qIndex) : "";
 		const children = childrenOf.get(node.key)?.length ?? 0;
 		g.dataset.children = String(children);
