@@ -83,6 +83,7 @@ const state = {
 	treeKeys: null,
 	treeOverview: false,
 	treeCollapsed: new Set(),
+	treeBranch: null,
 	trees: [],
 	treesAt: 0,
 	treesStale: false,
@@ -1054,6 +1055,7 @@ function applyViewMode(mode, value) {
 		state.treeOverview = false;
 		state.treeId = null;
 		state.treeKeys = null;
+		state.treeBranch = null;
 		updatePerspectiveButton();
 		renderMain();
 		main.scrollTop = 0;
@@ -1099,7 +1101,12 @@ function updatePerspectiveButton() {
 	crumb.hidden = !inTopics;
 	if (!inTopics) return;
 	const title = el("tree-crumb-title");
-	title.textContent = tree ? `主题：${tree.title}` : "主题";
+	const branch = state.treeBranch;
+	title.textContent = tree
+		? branch
+			? `主题：${tree.title} · 分支 @第 ${Number(branch.qIndex) + 1} 轮`
+			: `主题：${tree.title}`
+		: "主题";
 	// 树视图给主题名加底色，突出「当前在某棵树里」
 	title.classList.toggle("is-tree", Boolean(tree));
 }
@@ -1147,6 +1154,7 @@ function openTopics() {
 	state.treeOverview = true;
 	state.treeId = null;
 	state.treeKeys = null;
+	state.treeBranch = null;
 	updatePerspectiveButton();
 	renderMain();
 	main.scrollTop = 0;
@@ -1155,15 +1163,40 @@ function openTopics() {
 	});
 }
 
-function enterTree(treeId, round = null) {
+/** 收集某个分支节点及其所有后代（按 parent 链）。 */
+function branchScopeKeys(tree, branchKey) {
+	const byKey = new Map((tree?.nodes ?? []).map((node) => [node.key, node]));
+	const keys = [];
+	const walk = (key) => {
+		const node = byKey.get(key);
+		if (!node) return;
+		keys.push(node.key);
+		for (const child of tree.nodes) if (child.parent === key) walk(child.key);
+	};
+	walk(branchKey);
+	return { keys, qIndex: byKey.get(branchKey)?.qIndex ?? null };
+}
+
+function enterTree(treeId, round = null, branchKey = null) {
 	state.treeOverview = false;
 	if (!treeId) {
 		state.treeId = null;
 		state.treeKeys = null;
+		state.treeBranch = null;
 	} else {
 		const tree = state.trees.find((item) => item.id === treeId);
 		state.treeId = tree?.id ?? null;
-		state.treeKeys = tree ? new Set(tree.nodes.map((node) => node.key)) : null;
+		if (!tree) {
+			state.treeKeys = null;
+			state.treeBranch = null;
+		} else if (branchKey) {
+			const scope = branchScopeKeys(tree, branchKey);
+			state.treeKeys = new Set(scope.keys);
+			state.treeBranch = { key: branchKey, qIndex: scope.qIndex };
+		} else {
+			state.treeKeys = new Set(tree.nodes.map((node) => node.key));
+			state.treeBranch = null;
+		}
 	}
 	updatePerspectiveButton();
 	renderMain();
@@ -1875,21 +1908,21 @@ function renderTopicOverview() {
 				});
 				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
 				canvas.addEventListener("click", (event) => {
-					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+					const target = event.target instanceof Element ? event.target : null;
+					const group = target ? target.closest(".tree-node-group") : null;
 					if (!group) return;
 					event.stopPropagation();
 					const key = group.dataset.key;
-					const hasChildren = Number(group.dataset.children) > 0;
-					if (!hasChildren) {
-						enterTree(group.dataset.tree, Number(group.dataset.round));
+					// 点 −/+ 才收起/展开；点节点本身进入对应范围
+					if (target.closest(".tree-toggle")) {
+						const composite = `${group.dataset.tree}:${key}`;
+						if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
+						else state.treeCollapsed.add(composite);
+						applyTreeCollapse(canvas, collapsedFor());
 						return;
 					}
-					// 脑图式：点节点收起/展开其下所有后代
-					const composite = `${group.dataset.tree}:${key}`;
-					if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
-					else state.treeCollapsed.add(composite);
-					applyTreeCollapse(canvas, collapsedFor());
-					focusTreeBranch(canvas, "");
+					const branchRoot = group.dataset.branchRoot || "";
+					enterTree(group.dataset.tree, Number(group.dataset.round), branchRoot || null);
 				});
 				return canvas;
 			})()),
@@ -1905,7 +1938,7 @@ function renderTopicOverview() {
 			h("h2", { text: "主题" }),
 			h("span", { class: "side-count", text: `${state.trees.length} 棵` }),
 			state.treesStale ? h("span", { class: "tree-stale", text: "旧算法结果，建议重新拆分" }) : null,
-			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点击节点 −/+ 收起或展开其下节点；叶子节点点击进入主题；点泳道标题进入主题" }),
+			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点节点进入（分支节点只看该分支，主干节点看整棵树）；点 −/+ 收起展开；点泳道标题进入主题" }),
 		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
@@ -3580,6 +3613,14 @@ async function pollSession(force = false) {
 // 事件绑定
 // ---------------------------------------------------------------------------
 
+/** 工具条菜单互斥：打开一个时关掉其它（过滤/排序/视图/来源）。 */
+function closeOtherMenus(keep) {
+	if (keep !== "filter" && state.menuOpen) setMenuOpen(false);
+	if (keep !== "sort" && state.sortOpen) setSortMenuOpen(false);
+	if (keep !== "perspective" && state.perspectiveOpen) setPerspectiveMenuOpen(false);
+	if (keep !== "source" && state.sourceMenuOpen) setSourceMenuOpen(false);
+}
+
 el("filter-btn").addEventListener("click", (e) => {
 	// 点开/点关切换；菜单项点击不关菜单，方便连续调整多项
 	e.stopPropagation();
@@ -3587,6 +3628,7 @@ el("filter-btn").addEventListener("click", (e) => {
 		setMenuOpen(false);
 		return;
 	}
+	closeOtherMenus("filter");
 	setMenuOpen(true);
 	// 归属映射过期/缺失时刷新，到货后重建菜单（分组表头随之更新）
 	void ensureToolOrigins().then(() => {
@@ -3679,6 +3721,7 @@ el("filter-menu").addEventListener("keydown", (e) => {
 // 排序菜单：点选即切换并关闭（二选一的 radio 语义）
 el("sort-btn").addEventListener("click", (e) => {
 	e.stopPropagation();
+	if (!state.sortOpen) closeOtherMenus("sort");
 	setSortMenuOpen(!state.sortOpen);
 });
 
@@ -3712,6 +3755,7 @@ el("sort-menu").addEventListener("keydown", (e) => {
 // 视角菜单：点选即切换并关闭（二选一的 radio 语义，不需要像过滤那样连续调整）
 el("perspective-btn").addEventListener("click", (e) => {
 	e.stopPropagation();
+	if (!state.perspectiveOpen) closeOtherMenus("perspective");
 	setPerspectiveMenuOpen(!state.perspectiveOpen);
 });
 
@@ -4084,6 +4128,7 @@ function selectSession(id, from = null) {
 	state.query = "";
 	state.treeId = null;
 	state.treeKeys = null;
+	state.treeBranch = null;
 	state.treeOverview = false;
 	if (state.splitJob) void cancelSplit();
 	if (state.pendingSplit) closeTreeConfirm(true);

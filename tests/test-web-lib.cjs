@@ -835,7 +835,9 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-edge.is-link") &&
 			styleSource.includes(".tree-band") &&
 			styleSource.includes(".tree-tip") &&
-			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round))") &&
+			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round), branchRoot || null)") &&
+			appSource.includes("function branchScopeKeys(") &&
+			appSource.includes("function closeOtherMenus(") &&
 			appSource.includes("function focusTreeBranch(") &&
 			appSource.includes('"tree-edge is-trunk"') &&
 			appSource.includes('"tree-edge is-branch"') &&
