@@ -839,6 +839,7 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("function focusTreeBranch(") &&
 			appSource.includes('"tree-edge is-trunk"') &&
 			appSource.includes('"tree-edge is-branch"') &&
+			appSource.includes("Q${x1} ${y2} ${hx} ${y2}H${x2}") &&
 			appSource.includes("function applyTreeCollapse(") &&
 			appSource.includes("const isHidden = (key) =>") &&
 			styleSource.includes(".tree-toggle") &&

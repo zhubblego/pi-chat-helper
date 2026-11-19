@@ -1706,8 +1706,19 @@ function treeCanvas(tree) {
 		const x2 = x(node.qIndex);
 		const y2 = y(laneOf(node));
 		const sameLane = y1 === y2;
-		if (sameLane) path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
-		else path.setAttribute("d", `M${x1} ${y1}C${(x1 + x2) / 2} ${y1} ${(x1 + x2) / 2} ${y2} ${x2} ${y2}`);
+		if (sameLane) {
+			path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
+		} else {
+			// 分支边：从父节点处垂直下/上到侧枝层，再横向走到分支节点，避免 S 曲线看着像从中间某轮长出来
+			const dy = y2 - y1;
+			const sign = Math.sign(dy);
+			const radius = Math.min(6, Math.abs(dy) / 2, Math.abs(x2 - x1) / 2);
+			const hx = x1 + Math.sign(x2 - x1) * radius;
+			path.setAttribute(
+				"d",
+				`M${x1} ${y1}V${y2 - sign * radius}Q${x1} ${y2} ${hx} ${y2}H${x2}`,
+			);
+		}
 		path.setAttribute("class", sameLane ? "tree-edge is-trunk" : "tree-edge is-branch");
 		path.dataset.to = node.key;
 		path.dataset.from = parent.key;
