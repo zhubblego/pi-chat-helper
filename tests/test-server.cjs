@@ -732,6 +732,10 @@ async function stopServer(child) {
 		const reparentBody = await reparentRes.json();
 		const reparentNode = reparentBody.trees?.find((t) => t.id === "t1")?.nodes?.find((n) => n.key === "n3");
 		check("覆盖 API：改父成功并返回合成结果", reparentRes.status === 200 && reparentNode?.parent === "n1" && reparentNode?.manual === true, JSON.stringify(reparentBody).slice(0, 160));
+		const resetTreeRes = await overlayReset({ source: "pi", sessionId: "overlay-session", treeId: "t1" });
+		const resetTreeBody = await resetTreeRes.json();
+		const resetTreeNode = resetTreeBody.trees?.find((t) => t.id === "t1")?.nodes?.find((n) => n.key === "n3");
+		check("覆盖 API：恢复整棵树（只改父的覆盖也清掉）", resetTreeRes.status === 200 && resetTreeNode?.parent === "n2" && resetTreeBody.overrideCount?.nodes === 0, JSON.stringify(resetTreeBody.overrideCount));
 		const badParentRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "n1", parentKey: "n3" });
 		check("覆盖 API：更晚的父节点 400", badParentRes.status === 400 && (await badParentRes.json()).reason === "parent-not-earlier", String(badParentRes.status));
 		const missingNodeRes = await overlayPatch("node", { source: "pi", sessionId: "overlay-session", key: "nope", parentKey: "n1" });

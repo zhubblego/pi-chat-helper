@@ -1938,16 +1938,7 @@ async function treeResetNode(key) {
 /** 「恢复自动」确认：清空本会话全部人工覆盖，底稿不变。 */
 function openTreeResetConfirm() {
 	document.querySelector(".tree-reset-confirm")?.remove();
-	const close = () => {
-		overlay.remove();
-		document.removeEventListener("keydown", onKey);
-	};
-	const onKey = (event) => {
-		if (event.key === "Escape") {
-			event.preventDefault();
-			close();
-		}
-	};
+	const close = () => overlay.remove();
 	const overlay = h(
 		"div",
 		{ class: "settings-overlay tree-reset-confirm" },
@@ -1986,7 +1977,6 @@ function openTreeResetConfirm() {
 	overlay.addEventListener("pointerdown", (event) => {
 		if (event.target === overlay) close();
 	});
-	document.addEventListener("keydown", onKey);
 	document.body.append(overlay);
 	overlay.querySelector(".kb-btn.is-danger-solid")?.focus();
 }

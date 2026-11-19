@@ -911,10 +911,25 @@ export function createTrajectoryServer(options) {
 					return;
 				}
 				try {
-					const filter = {};
-					if (typeof body.key === "string" && body.key) filter.key = body.key;
-					if (typeof body.treeId === "string" && body.treeId) filter.treeId = body.treeId;
-					const cleared = stateDb.clearTreeOverrides(sourceId, sessionId, filter);
+					let cleared;
+					if (typeof body.key === "string" && body.key) {
+						cleared = stateDb.clearTreeOverrides(sourceId, sessionId, { key: body.key });
+					} else if (typeof body.treeId === "string" && body.treeId) {
+						// 恢复整棵树：先按该树当前节点逐个清覆盖（含只改父的），再清 tree_id 与树级覆盖
+						const payload = topicTreePayload(sourceId, sessionId);
+						const tree = payload.trees.find((item) => item.id === body.treeId);
+						cleared = { nodes: 0, meta: 0 };
+						for (const node of tree?.nodes ?? []) {
+							const one = stateDb.clearTreeOverrides(sourceId, sessionId, { key: node.key });
+							cleared.nodes += one.nodes;
+							cleared.meta += one.meta;
+						}
+						const rest = stateDb.clearTreeOverrides(sourceId, sessionId, { treeId: body.treeId });
+						cleared.nodes += rest.nodes;
+						cleared.meta += rest.meta;
+					} else {
+						cleared = stateDb.clearTreeOverrides(sourceId, sessionId);
+					}
 					sendJson(res, 200, { ok: true, cleared, ...topicTreePayload(sourceId, sessionId) });
 				} catch (err) {
 					sendJson(res, 400, { error: err.message });
