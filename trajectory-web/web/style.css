@@ -3586,6 +3586,10 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	opacity: 0.55;
 }
 
+.tree-edge.is-branch {
+	stroke-width: 1.2;
+}
+
 .tree-edge.is-trunk {
 	stroke: var(--dsw-alias-border-l2);
 	stroke-width: 1.4;
@@ -3595,6 +3599,13 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-edge.is-link {
 	stroke-dasharray: 3 3;
 	stroke-opacity: 0.75;
+	fill: none;
+}
+
+/* 同层跨节点回接：虚线绕行，和「相邻直线」区分开 */
+.tree-edge.is-skip {
+	stroke-dasharray: 4 3;
+	stroke-opacity: 0.65;
 	fill: none;
 }
 

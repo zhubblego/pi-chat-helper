@@ -1716,6 +1716,16 @@ function treeCanvas(tree) {
 		return root ? colorOf.get(root) ?? null : null;
 	};
 
+	// 每条层上按轮次排序，用于区分「相邻连续」与「跨节点回接」的边
+	const laneOrder = new Map();
+	for (const node of ordered) {
+		const lane = laneOf(node);
+		if (!laneOrder.has(lane)) laneOrder.set(lane, []);
+		laneOrder.get(lane).push(node.key);
+	}
+	const laneIndex = new Map();
+	for (const keys of laneOrder.values()) keys.forEach((key, index) => laneIndex.set(key, index));
+
 	const maxQ = Math.max(0, ...nodes.map((node) => node.qIndex));
 	const laneCount = Math.max(1, roots.length + 1);
 	const W = 28 + (maxQ + 1) * TREE_STEP;
@@ -1741,8 +1751,16 @@ function treeCanvas(tree) {
 		const x2 = x(node.qIndex);
 		const y2 = y(laneOf(node));
 		const sameLane = y1 === y2;
-		if (sameLane) {
+		const adjacent = sameLane && (laneIndex.get(node.key) ?? 0) === (laneIndex.get(parent.key) ?? 0) + 1;
+		let edgeClass = "tree-edge is-branch";
+		if (sameLane && !adjacent) {
+			// 平级/跨节点回接：从层上方绕过去，虚线，避免与直线混成一条链
+			const lift = 7;
+			path.setAttribute("d", `M${x1} ${y1}C${x1} ${y1 - lift} ${x2} ${y2 - lift} ${x2} ${y2}`);
+			edgeClass = "tree-edge is-skip";
+		} else if (sameLane) {
 			path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
+			edgeClass = "tree-edge is-trunk";
 		} else {
 			// 分支边：从父节点处垂直下/上到侧枝层，再横向走到分支节点，避免 S 曲线看着像从中间某轮长出来
 			const dy = y2 - y1;
@@ -1754,7 +1772,7 @@ function treeCanvas(tree) {
 				`M${x1} ${y1}V${y2 - sign * radius}Q${x1} ${y2} ${hx} ${y2}H${x2}`,
 			);
 		}
-		path.setAttribute("class", sameLane ? "tree-edge is-trunk" : "tree-edge is-branch");
+		path.setAttribute("class", edgeClass);
 		path.dataset.to = node.key;
 		path.dataset.from = parent.key;
 		path.dataset.branchRoot = colorRoot.get(node.key) ?? "";
@@ -1913,16 +1931,18 @@ function renderTopicOverview() {
 					if (!group) return;
 					event.stopPropagation();
 					const key = group.dataset.key;
-					// 点 −/+ 才收起/展开；点节点本身进入对应范围
-					if (target.closest(".tree-toggle")) {
+					const hasChildren = Number(group.dataset.children) > 0;
+					// 有后续节点：点节点或 −/+ 都是收起/展开；只有末节点才进入范围
+					if (hasChildren) {
 						const composite = `${group.dataset.tree}:${key}`;
 						if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
 						else state.treeCollapsed.add(composite);
 						applyTreeCollapse(canvas, collapsedFor());
 						return;
 					}
-					const branchRoot = group.dataset.branchRoot || "";
-					enterTree(group.dataset.tree, Number(group.dataset.round), branchRoot || null);
+					// 末节点：分支节点只看它自己的子树（含嵌套子分支），主干节点看整棵树
+					const branchKey = group.dataset.kind === "branch" ? key : null;
+					enterTree(group.dataset.tree, Number(group.dataset.round), branchKey);
 				});
 				return canvas;
 			})()),
@@ -1938,7 +1958,7 @@ function renderTopicOverview() {
 			h("h2", { text: "主题" }),
 			h("span", { class: "side-count", text: `${state.trees.length} 棵` }),
 			state.treesStale ? h("span", { class: "tree-stale", text: "旧算法结果，建议重新拆分" }) : null,
-			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点节点进入（分支节点只看该分支，主干节点看整棵树）；点 −/+ 收起展开；点泳道标题进入主题" }),
+			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点有后续的节点收起/展开；末节点点击进入（分支末节点只看该分支）；点泳道标题进入主题" }),
 		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
