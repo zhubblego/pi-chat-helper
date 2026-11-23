@@ -813,7 +813,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("/api/trees/split/history") &&
 			appSource.includes("function splitTraceEntries(") &&
 			appSource.includes("ActivityBlock") &&
-			styleSource.includes(".split-status-tabs") &&
+			appSource.includes("function splitJobListNodes(") &&
+			appSource.includes("function splitJobDetailNodes(") &&
+			appSource.includes("payload.inputText") &&
+			styleSource.includes(".split-history-row.is-live") &&
 			styleSource.includes(".split-trace-card") &&
 			appSource.includes("closeTreeConfirm(true)") &&
 			!appSource.includes("splitConfirmUntil") &&

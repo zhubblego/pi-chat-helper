@@ -108,7 +108,6 @@ const state = {
 	splitHistoryAt: 0,
 	splitHistoryError: "",
 	splitHistoryJobId: null,
-	splitStatusTab: "active",
 	splitTrace: [],
 	splitTraceJobId: null,
 	splitTraceLoading: false,
@@ -1418,19 +1417,28 @@ function setSplitMenuOpen(open) {
 	el("split-menu").querySelector('button[role^="menuitem"]')?.focus();
 }
 
-/** 菜单「状态」：有运行中/暂停/待确认任务时直接看进行中，否则打开历史。 */
+/** 菜单「状态」：有运行中/暂停/待确认任务时直接看该任务详情，否则打开拆分记录列表。 */
 async function openSplitStatusPanel() {
 	const { snap } = splitRunState();
 	const active = Boolean(snap && ["running", "paused", "ready"].includes(snap.status));
-	state.splitStatusTab = active ? "active" : "history";
-	state.splitHistoryJobId = null;
+	state.splitHistoryJobId = active ? snap.jobId : null;
 	if (splitStatusModal) {
-		splitStatusModal.snap = active ? snap : EMPTY_SPLIT_SNAP;
-		renderSplitStatusDialog(splitStatusModal.snap);
-		if (!active) void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+		if (active) {
+			renderSplitStatusDialog(snap);
+			await loadSplitTrace(snap.jobId, { reset: state.splitTraceJobId !== snap.jobId });
+			renderSplitStatusBody();
+		} else {
+			splitStatusListTitle();
+			await loadSplitHistory({ force: true });
+			renderSplitStatusBody();
+		}
 		return;
 	}
 	openSplitStatusDialog(active ? snap : EMPTY_SPLIT_SNAP);
+	if (active) {
+		await loadSplitTrace(snap.jobId, { reset: true });
+		renderSplitStatusBody();
+	}
 }
 
 /** 菜单「执行」：重新开始 / 取消执行中 / 继续暂停。 */
@@ -1519,7 +1527,6 @@ async function commitTreeSplit(explicitJobId = null) {
 		state.splitSnap = data;
 		await loadTrees(true);
 		syncSplitButtonFromJob(state.treesActiveJob);
-		resetSplitTraceCache();
 		await loadSplitHistory({ force: true });
 		if (splitStatusModal) renderSplitStatusDialog(data);
 		if (state.treeOverview) renderMain();
@@ -1555,8 +1562,10 @@ async function cancelSplit(discard = false, explicitJobId = null) {
 		syncSplitButtonFromJob(state.treesActiveJob);
 		if (discard) resetSplitTraceCache();
 		if (discard) await loadSplitHistory({ force: true });
-		if (discard) closeSplitStatusDialog();
-		else if (splitStatusModal && data) renderSplitStatusDialog(data);
+		if (discard) {
+			state.splitHistoryJobId = null;
+			closeSplitStatusDialog();
+		} else if (splitStatusModal && data) renderSplitStatusDialog(data);
 		if (state.treeOverview) renderMain();
 		setSync(discard ? "已丢弃拆分草稿" : "已暂停拆分（保留已分析批次）", "warn");
 	} catch {
@@ -1649,7 +1658,7 @@ function renderSplitStatusDialog(snap) {
 				: isReady
 					? `新结果已就绪（${snap.trees ?? 0} 个主问题），确认后覆盖当前 ${snap.existing || "已有"} 个主问题`
 					: snap.status === "idle"
-						? "切换到「历史」可以查看以前的拆分记录与清理状态。"
+						? "还没有进行中的拆分。"
 						: "");
 
 	const nodes = [
@@ -1800,7 +1809,9 @@ function renderSplitStatusDialog(snap) {
 
 	nodes.push(h("div", { class: "tree-confirm-actions" }, ...actions));
 	splitStatusModal.snap = snap;
-	splitStatusModal.currentNodes = nodes;
+	splitStatusModal.summaryNodes = nodes;
+	// 记录列表视图不显示单个任务的标题
+	titleEl.textContent = state.splitHistoryJobId ? titleText : splitStatusTitleOf(EMPTY_SPLIT_SNAP);
 	renderSplitStatusBody();
 }
 
@@ -1838,45 +1849,16 @@ const EMPTY_SPLIT_SNAP = Object.freeze({
 	traceRows: 0,
 });
 
-function splitStatusTabNodes() {
-	const active = state.splitStatusTab === "active";
-	const tab = (label, value, selected) =>
-		h("button", {
-			class: `split-status-tab${selected ? " is-active" : ""}`,
-			type: "button",
-			role: "tab",
-			"aria-selected": String(selected),
-			text: label,
-			onclick: () => switchSplitStatusTab(value),
-		});
-	return h("div", { class: "split-status-tabs", role: "tablist" }, tab("进行中", "active", active), tab("历史", "history", !active));
-}
-
-function switchSplitStatusTab(tab) {
-	if (state.splitStatusTab === tab) return;
-	state.splitStatusTab = tab;
-	state.splitHistoryJobId = null;
-	if (tab === "history") void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
-	renderSplitStatusBody();
-}
-
 function renderSplitStatusBody() {
 	if (!splitStatusModal) return;
-	const snap = splitStatusModal.snap;
-	const parts = [splitStatusTabNodes()];
-	if (state.splitStatusTab === "active") {
-		parts.push(...(splitStatusModal.currentNodes ?? []));
-		const hasTrace = state.splitTraceJobId === snap?.jobId && state.splitTrace.length > 0;
-		if (snap?.jobId && (hasTrace || ["running", "paused", "ready"].includes(snap.status))) {
-			parts.push(splitTraceSectionNodes(snap.jobId, snap));
-			if (!state.splitTraceLoading && state.splitTraceJobId !== snap.jobId) {
-				void loadSplitTrace(snap.jobId, { reset: true }).then(() => renderSplitStatusBody());
-			}
-		}
-	} else {
-		parts.push(...splitStatusHistoryNodes());
-	}
-	splitStatusModal.bodyEl.replaceChildren(...parts);
+	const nodes = state.splitHistoryJobId ? splitJobDetailNodes() : splitJobListNodes();
+	splitStatusModal.bodyEl.replaceChildren(...nodes);
+}
+
+function splitStatusListTitle() {
+	if (!splitStatusModal) return;
+	splitStatusModal.snap = EMPTY_SPLIT_SNAP;
+	splitStatusModal.titleEl.textContent = splitStatusTitleOf(EMPTY_SPLIT_SNAP);
 }
 
 function splitWhenText(iso) {
@@ -1912,6 +1894,8 @@ function splitTraceEntries(payload, key) {
 			isError: tool?.isError === true,
 			argsPreview: tool?.argsPreview,
 			resultPreview: tool?.resultPreview,
+			argsText: tool?.argsText,
+			resultText: tool?.resultText,
 		});
 	}
 	return entries;
@@ -1923,7 +1907,7 @@ const splitActivityHosts = new Map();
 function splitActivityNode(entries, key, working, jobId) {
 	const cacheKey = `${jobId}:${key}`;
 	const expanded = state.splitTraceOpen.has(`act-${key}`);
-	const signature = JSON.stringify({ entries, working, expanded });
+	const signature = JSON.stringify({ entries, working, expanded, steps: [...state.splitTraceSteps] });
 	const cached = splitActivityHosts.get(cacheKey);
 	if (cached?.signature === signature) return cached.host;
 	const host = document.createElement("div");
@@ -1992,7 +1976,7 @@ function splitTraceCard(row, jobId) {
 				"details",
 				{ class: "split-trace-input" },
 				h("summary", { text: `本批上下文 · ${formatChars(payload.inputChars)} 字符 · ${payload.rounds ?? "?"} 轮` }),
-				h("pre", { text: String(payload.inputPreview ?? "") }),
+				h("pre", { text: String(payload.inputText ?? payload.inputPreview ?? "") }),
 			),
 		);
 	}
@@ -2050,7 +2034,7 @@ function splitTraceSectionNodes(jobId, snap = null) {
 		wrap.append(
 			h("div", {
 				class: "split-trace-empty",
-				text: state.splitTraceLoading ? "正在读取对话…" : "暂无对话记录（本批开始后出现；覆盖或丢弃后会清理）",
+				text: state.splitTraceLoading ? "正在读取对话…" : "本次拆分没有对话记录（丢弃草稿时会清理）。",
 			}),
 		);
 		return wrap;
@@ -2069,82 +2053,39 @@ const SPLIT_STATUS_LABEL = {
 };
 
 function splitHistoryRow(job) {
-	const tokens = (Number(job.tokensIn) || 0) + (Number(job.tokensOut) || 0);
+	const live = state.splitSnap && state.splitSnap.jobId === job.jobId ? state.splitSnap : null;
+	const status = live?.status ?? job.status;
+	const processed = live?.processed ?? job.processed;
+	const total = live?.total ?? job.total;
+	const tokensIn = live?.tokensIn ?? job.tokensIn;
+	const tokensOut = live?.tokensOut ?? job.tokensOut;
+	const trees = live?.trees ?? job.trees;
+	const traceCount = live?.traceRows ?? job.traceCount;
 	return h(
 		"button",
 		{
-			class: "split-history-row",
+			class: `split-history-row${status === "running" ? " is-live" : ""}`,
 			type: "button",
-			onclick: () => {
-				state.splitHistoryJobId = job.jobId;
-				void loadSplitTrace(job.jobId, { reset: true }).then(() => renderSplitStatusBody());
-			},
+			title: "点击查看本次拆分的进度与对话",
+			onclick: () => void openSplitJob(job.jobId),
 		},
-		h("span", { class: `split-history-badge is-${job.status}`, text: SPLIT_STATUS_LABEL[job.status] ?? job.status }),
+		h("span", { class: `split-history-badge is-${status}`, text: SPLIT_STATUS_LABEL[status] ?? status }),
 		h("span", { class: "split-history-main", text: `${splitWhenText(job.startedAt)} · ${job.model || "—"}` }),
 		h("span", {
 			class: "split-history-facts",
-			text: `${job.processed}/${job.total} 轮 · ${job.trees} 主问题 · ${formatTokenCount(tokens)} tokens${job.traceCount ? ` · 对话 ${job.traceCount} 批` : " · 对话已清理"}`,
+			text: `${processed}/${total} 轮 · ${trees} 主问题 · ${formatTokenCount((Number(tokensIn) || 0) + (Number(tokensOut) || 0))} tokens${traceCount ? ` · 对话 ${traceCount} 批` : " · 无对话记录"}`,
 		}),
 	);
 }
 
-function splitHistoryDetailNodes() {
-	const job = state.splitHistory.find((item) => item.jobId === state.splitHistoryJobId);
-	const nodes = [
-		h("button", {
-			class: "split-history-back",
-			type: "button",
-			text: "← 返回历史",
-			onclick: () => {
-				state.splitHistoryJobId = null;
-				renderSplitStatusBody();
-			},
-		}),
-	];
-	if (!job) {
-		nodes.push(h("div", { class: "split-trace-empty", text: "历史任务不存在（可能已被清理）" }));
-		return nodes;
-	}
-	nodes.push(
-		h(
-			"div",
-			{ class: "split-history-detail" },
-			h("div", {
-				class: "split-history-title",
-				text: `${SPLIT_STATUS_LABEL[job.status] ?? job.status} · ${splitWhenText(job.startedAt)} · ${job.model || "—"}`,
-			}),
-			h(
-				"dl",
-				{ class: "tree-quote-grid" },
-				h("dt", { text: "模式 / 进度" }),
-				h("dd", { text: `${job.mode === "incremental" ? "增量分析" : "全量拆分"} · ${job.processed}/${job.total} 轮 · ${job.batches} 批` }),
-				h("dt", { text: "Token 用量" }),
-				h("dd", { text: `${formatTokenCount((job.tokensIn || 0) + (job.tokensOut || 0))}（输入 ${formatTokenCount(job.tokensIn)} + 输出 ${formatTokenCount(job.tokensOut)}）· 费用 ${formatUsdCost(job.cost)}` }),
-				h("dt", { text: "结果" }),
-				h("dd", { text: `${job.trees} 个主问题 / ${job.issues} 个问题节点` }),
-				job.error ? h("dt", { text: "错误" }) : null,
-				job.error ? h("dd", { class: "split-history-error", text: job.error }) : null,
-			),
-		),
-	);
-	nodes.push(
-		job.traceCount
-			? splitTraceSectionNodes(job.jobId)
-			: h("div", { class: "split-trace-empty", text: "临时对话已在覆盖或丢弃时清理，仅保留任务摘要。" }),
-	);
-	return nodes;
-}
-
-function splitStatusHistoryNodes() {
-	if (state.splitHistoryJobId) return splitHistoryDetailNodes();
+function splitJobListNodes() {
 	const wrap = h(
 		"div",
 		{ class: "split-history" },
 		h(
 			"div",
 			{ class: "split-trace-title" },
-			h("span", { text: "历史拆分" }),
+			h("span", { text: "拆分记录" }),
 			h("span", { class: "split-trace-sub", text: state.splitHistory.length ? `${state.splitHistory.length} 条` : "" }),
 			h("button", {
 				class: "split-trace-refresh",
@@ -2155,12 +2096,89 @@ function splitStatusHistoryNodes() {
 		),
 	);
 	if (state.splitHistoryError) wrap.append(h("div", { class: "split-trace-error", text: state.splitHistoryError }));
-	if (!state.splitHistory.length) wrap.append(h("div", { class: "split-trace-empty", text: "当前会话还没有拆分历史。" }));
+	if (!state.splitHistory.length) wrap.append(h("div", { class: "split-trace-empty", text: "当前会话还没有拆分记录。" }));
 	else for (const job of state.splitHistory) wrap.append(splitHistoryRow(job));
 	return [wrap];
 }
 
-/** 清掉临时对话缓存（覆盖/丢弃后本地不再保留对话）。 */
+function splitJobDetailNodes() {
+	const jobId = state.splitHistoryJobId;
+	const job = state.splitHistory.find((item) => item.jobId === jobId);
+	const snap = splitStatusModal?.snap?.jobId === jobId ? splitStatusModal.snap : null;
+	const nodes = [
+		h("button", {
+			class: "split-history-back",
+			type: "button",
+			text: "← 返回记录",
+			onclick: () => {
+				state.splitHistoryJobId = null;
+				splitStatusListTitle();
+				void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+			},
+		}),
+	];
+	if (!job && !snap) {
+		nodes.push(h("div", { class: "split-trace-empty", text: "拆分记录不存在（可能已被清理）。" }));
+		return nodes;
+	}
+	if (snap) {
+		nodes.push(...(splitStatusModal.summaryNodes ?? []));
+	} else {
+		nodes.push(
+			h(
+				"div",
+				{ class: "split-history-detail" },
+				h("div", {
+					class: "split-history-title",
+					text: `${SPLIT_STATUS_LABEL[job.status] ?? job.status} · ${splitWhenText(job.startedAt)} · ${job.model || "—"}`,
+				}),
+				h(
+					"dl",
+					{ class: "tree-quote-grid" },
+					h("dt", { text: "模式 / 进度" }),
+					h("dd", { text: `${job.mode === "incremental" ? "增量分析" : "全量拆分"} · ${job.processed}/${job.total} 轮 · ${job.batches} 批` }),
+					h("dt", { text: "Token 用量" }),
+					h("dd", { text: `${formatTokenCount((job.tokensIn || 0) + (job.tokensOut || 0))} · 费用 ${formatUsdCost(job.cost)}` }),
+					h("dt", { text: "结果" }),
+					h("dd", { text: `${job.trees} 个主问题 / ${job.issues} 个问题节点` }),
+				),
+			),
+		);
+	}
+	const traceCount = job?.traceCount ?? snap?.traceCount ?? 0;
+	const live = snap && ["running", "paused", "ready"].includes(snap.status);
+	nodes.push(
+		traceCount > 0 || live
+			? splitTraceSectionNodes(jobId, snap)
+			: h("div", { class: "split-trace-empty", text: "本次拆分没有对话记录（丢弃草稿时会清理）。" }),
+	);
+	if (!state.splitTraceLoading && state.splitTraceJobId !== jobId) {
+		void loadSplitTrace(jobId, { reset: true }).then(() => renderSplitStatusBody());
+	}
+	return nodes;
+}
+
+/** 从记录列表进入某次拆分：拉快照（内存或 SQLite 回落）+ 对话。 */
+async function openSplitJob(jobId) {
+	if (!jobId) return;
+	state.splitHistoryJobId = jobId;
+	renderSplitStatusBody();
+	try {
+		const res = await fetch(`/api/trees/split?job=${encodeURIComponent(jobId)}`);
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		if (state.splitHistoryJobId !== jobId) return;
+		renderSplitStatusDialog(data);
+	} catch (err) {
+		state.splitHistoryError = err.message;
+		renderSplitStatusBody();
+		return;
+	}
+	await loadSplitTrace(jobId, { reset: state.splitTraceJobId !== jobId });
+	renderSplitStatusBody();
+}
+
+/** 清掉对话缓存（丢弃草稿后本地不再保留对话）。 */
 function resetSplitTraceCache() {
 	clearSplitActivityHosts();
 	state.splitTrace = [];
@@ -2222,10 +2240,8 @@ async function loadSplitHistory({ force = false } = {}) {
 
 function openSplitStatusDialog(snap) {
 	const current = snap ?? EMPTY_SPLIT_SNAP;
-	// 活跃任务自动开框时总回到「进行中」，不继承上次停留的历史详情
-	if (!splitStatusModal && ["running", "paused", "ready"].includes(current.status) && !state.splitHistoryJobId) {
-		state.splitStatusTab = "active";
-	}
+	// 有活跃任务时直接进该任务的详情（与记录列表同一套视图，不再分两个地方展示）
+	if (current.jobId && ["running", "paused", "ready"].includes(current.status)) state.splitHistoryJobId = current.jobId;
 	if (splitStatusModal) {
 		renderSplitStatusDialog(current);
 		return;
@@ -2258,9 +2274,13 @@ function openSplitStatusDialog(snap) {
 		if (event.target === overlay) closeSplitStatusDialog();
 	});
 	document.body.append(overlay);
-	splitStatusModal = { overlay, titleEl, bodyEl, snap: current, currentNodes: [] };
+	splitStatusModal = { overlay, titleEl, bodyEl, snap: current, summaryNodes: [] };
 	renderSplitStatusDialog(current);
-	if (!current.jobId) void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+	if (!current.jobId) {
+		state.splitHistoryJobId = null;
+		splitStatusListTitle();
+		void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+	}
 }
 
 /** 兼容入口：暂停弹窗统一复用可最小化、实时更新的状态框。 */
@@ -2516,26 +2536,42 @@ async function pollSplit(job) {
 		if (data.status === "running") {
 			syncSplitButtonFromJob(data);
 			if (splitStatusModal) {
-				renderSplitStatusDialog(data);
-				if (state.splitStatusTab === "active" && !state.splitTraceLoading) {
-					void loadSplitTrace(data.jobId).then(() => renderSplitStatusBody());
+				if (state.splitHistoryJobId === data.jobId) {
+					renderSplitStatusDialog(data);
+					if (!state.splitTraceLoading) void loadSplitTrace(data.jobId).then(() => renderSplitStatusBody());
+				} else if (!state.splitHistoryJobId) {
+					void loadSplitHistory().then(() => renderSplitStatusBody());
 				}
 			}
 			return;
 		}
 		stopSplitPolling();
 		state.splitJob = null;
-		if (data.status === "done") resetSplitTraceCache();
 		await loadTrees(true);
 		syncSplitButtonFromJob(state.treesActiveJob);
 		if (state.treeOverview) renderMain();
+		// 终态：任务已落库，刷新拆分记录；正在看这次任务则同步详情与对话（对话不再随覆盖清理）
+		void loadSplitHistory({ force: true }).then(() => {
+			if (splitStatusModal && !state.splitHistoryJobId) renderSplitStatusBody();
+		});
 		if (data.status === "paused" || data.status === "ready") {
-			// 需要人工处理（预算超限/报错/确认覆盖）：若已最小化则自动弹出，已打开则原地更新
-			openSplitStatusDialog(data);
+			// 需要人工处理（预算超限/报错/确认覆盖）：直接进该任务的详情
+			state.splitHistoryJobId = data.jobId;
+			if (splitStatusModal) renderSplitStatusDialog(data);
+			else openSplitStatusDialog(data);
+			await loadSplitTrace(data.jobId, { reset: true });
+			renderSplitStatusBody();
 			return;
 		}
 		if (data.status === "done") {
-			if (splitStatusModal) renderSplitStatusDialog(data);
+			if (splitStatusModal) {
+				if (state.splitHistoryJobId === data.jobId) {
+					renderSplitStatusDialog(data);
+					void loadSplitTrace(data.jobId, { reset: true }).then(() => renderSplitStatusBody());
+				} else if (!state.splitHistoryJobId) {
+					renderSplitStatusBody();
+				}
+			}
 			setSync(`已整理出 ${data.trees ?? state.trees.length} 个主问题（消耗 ${formatTokenCount(data.tokensUsed)} tokens）`, "ok");
 			return;
 		}

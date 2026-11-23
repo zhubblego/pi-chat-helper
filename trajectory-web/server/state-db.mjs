@@ -1156,7 +1156,8 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	// ---------------------------------------------------------------- 问题树拆分任务与临时对话
 
 	const SPLIT_JOB_STATUSES = new Set(["running", "paused", "ready", "done", "cancelled", "interrupted"]);
-	const SPLIT_TRACE_MAX_CHARS = 200_000;
+	// 历史保留完整对话：单行上限 1.2MB（完整上下文/思考/输出/工具全文），超过才裁
+	const SPLIT_TRACE_MAX_CHARS = 1_200_000;
 	const SPLIT_JOB_LIMIT_MAX = 200;
 
 	function splitJobRows(where, params, limit) {
@@ -1263,19 +1264,22 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		const clip = (value, max) => (typeof value === "string" && value.length > max ? `${value.slice(0, max)}\n…（已截断 ${value.length - max} 字）` : value);
 		const next = {
 			...payload,
-			thinking: clip(payload.thinking, 40_000),
-			text: clip(payload.text, 60_000),
+			inputText: clip(payload.inputText, 200_000),
+			thinking: clip(payload.thinking, 200_000),
+			text: clip(payload.text, 200_000),
 			tools: Array.isArray(payload.tools)
 				? payload.tools.slice(-40).map((tool) => ({
 						...tool,
 						argsPreview: clip(tool?.argsPreview, 4_000),
 						resultPreview: clip(tool?.resultPreview, 4_000),
+						argsText: clip(tool?.argsText, 20_000),
+						resultText: clip(tool?.resultText, 20_000),
 					}))
 				: [],
 			truncated: true,
 		};
 		const clipped = jsonText(next, "split trace");
-		return { payloadJson: clipped.length <= SPLIT_TRACE_MAX_CHARS ? clipped : jsonText({ ...next, thinking: "", tools: [], truncated: true }, "split trace"), truncated: true };
+		return { payloadJson: clipped.length <= SPLIT_TRACE_MAX_CHARS ? clipped : jsonText({ ...next, inputText: "", thinking: "", text: "", tools: [], truncated: true }, "split trace"), truncated: true };
 	}
 
 	/** 写入/覆盖一行拆分对话（同一批同一尝试反复覆盖，直到批次结束）。 */

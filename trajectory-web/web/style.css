@@ -3899,33 +3899,6 @@ body[data-ds-dark-theme] .tree-uncertain-badge {
 	width: min(820px, 94vw);
 }
 
-.split-status-tabs {
-	display: flex;
-	gap: 2px;
-	margin: 0 0 12px;
-	border-bottom: 1px solid var(--dsw-alias-border-l1);
-}
-
-.split-status-tab {
-	padding: 6px 12px;
-	border: none;
-	border-bottom: 2px solid transparent;
-	background: none;
-	color: var(--dsw-alias-label-secondary);
-	cursor: pointer;
-	font: var(--dsw-font-xs-13);
-}
-
-.split-status-tab:hover {
-	color: var(--dsw-alias-label-primary);
-}
-
-.split-status-tab.is-active {
-	border-bottom-color: var(--dsw-alias-state-business-primary);
-	color: var(--dsw-alias-label-primary);
-	font: var(--dsw-font-xs-strong-13);
-}
-
 .split-trace {
 	margin: 14px 0 0;
 }
@@ -4112,6 +4085,11 @@ body[data-ds-dark-theme] .tree-uncertain-badge {
 
 .split-history-row:hover {
 	background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.split-history-row.is-live {
+	border-color: var(--dsw-alias-state-business-primary);
+	background: rgba(47, 122, 229, 0.06);
 }
 
 .split-history-badge {

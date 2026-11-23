@@ -735,18 +735,41 @@ async function stopServer(child) {
 			port: 0,
 			chat: false,
 			agentDir: overlayAgent,
-			problemRunBatch: async ({ batch }) => ({
-				tokensIn: 200,
-				tokensOut: 80,
-				cost: 0.001,
-				durationMs: 2,
-				extraLookups: 0,
-				toolOps: [
-					{ op: "create", id: "N1", title: "接口验证", goal: "端到端验证", parent: null },
-					...batch.rounds.map((r) => ({ op: "assign", q: r.q, issue: "N1" })),
-				],
-				lastText: "",
-			}),
+			problemRunBatch: async ({ batch, onTrace }) => {
+				onTrace?.({
+					seq: batch.batchNo * 100 + 1,
+					batchNo: batch.batchNo,
+					attempt: 1,
+					payload: {
+						batchNo: batch.batchNo,
+						attempt: 1,
+						range: `#${batch.rounds[0]?.q ?? 1}`,
+						rounds: batch.rounds.length,
+						inputChars: 2048,
+						inputPreview: "本批提问摘要",
+						inputText: "【完整上下文】本批提问全文 + 既有问题树",
+						thinking: "先归类再分配。",
+						text: "已提交",
+						tools: [{ name: "submit_problem_ops", toolCallId: "c1", phase: "end", isError: false, argsPreview: "{\"ops\":1}", argsText: "{\"ops\":1}", resultPreview: "{\"ok\":true}", resultText: "{\"ok\":true}", durationMs: 3 }],
+						status: "done",
+						tokensIn: 200,
+						tokensOut: 80,
+						durationMs: 2,
+					},
+				});
+				return {
+					tokensIn: 200,
+					tokensOut: 80,
+					cost: 0.001,
+					durationMs: 2,
+					extraLookups: 0,
+					toolOps: [
+						{ op: "create", id: "N1", title: "接口验证", goal: "端到端验证", parent: null },
+						...batch.rounds.map((r) => ({ op: "assign", q: r.q, issue: "N1" })),
+					],
+					lastText: "",
+				};
+			},
 		});
 		const overlayBase = `${overlayServer.url}api/trees`;
 		const overlayGet = async () => (await fetch(`${overlayBase}?source=pi&session=overlay-session`)).json();
@@ -802,7 +825,17 @@ async function stopServer(child) {
 		);
 		const splitTraceRes = await fetch(`${overlayBase}/split/trace?job=${encodeURIComponent(splitOkBody.jobId)}`);
 		const splitTrace = await splitTraceRes.json();
-		check("split trace：覆盖后对话已清理但摘要仍在", splitTraceRes.status === 200 && splitTrace.entries.length === 0 && splitTrace.job?.traceCount === 0 && splitTrace.job?.status === "done", JSON.stringify({ entries: splitTrace.entries?.length, job: splitTrace.job?.status }));
+		check(
+			"split trace：覆盖后对话仍保留在历史（完整上下文/思考/工具）",
+			splitTraceRes.status === 200 &&
+				splitTrace.entries.length >= 1 &&
+				splitTrace.job?.traceCount >= 1 &&
+				splitTrace.job?.status === "done" &&
+				splitTrace.entries[0].payload?.inputText?.includes("完整上下文") &&
+				splitTrace.entries[0].payload?.thinking === "先归类再分配。" &&
+				splitTrace.entries[0].payload?.tools?.[0]?.argsText,
+			JSON.stringify({ entries: splitTrace.entries?.length, job: splitTrace.job?.status, trace: splitTrace.job?.traceCount }),
+		);
 		const splitTraceMissing = await (await fetch(`${overlayBase}/split/trace?job=no-such-job`)).json();
 		check("split trace：未知任务返回空对话", splitTraceMissing.entries.length === 0 && splitTraceMissing.job === null, JSON.stringify(splitTraceMissing));
 

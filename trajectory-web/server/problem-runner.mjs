@@ -5,6 +5,7 @@
  *   - 每批启动独立、无历史对话的 pi RPC 子进程（--no-session --no-extensions --no-mcp --no-skills --no-builtin-tools），
  *     单批落入内存 WorkingTree 后立刻结束子进程并释放原始对话文本，绝不落盘宿主会话文件。
  *   - 过程态保存在服务端内存 Map（SplitJob），全部批次完成且经用户确认后，将终稿单次写入 state.db 的 topic_tree。
+ *   - 每批的上下文、思考、输出与工具调用同时写入 state.db 的 problem_split_trace，作为拆分历史保留（丢弃草稿时才清理）。
  *   - 调用前做 token 闸门检查；超限时原地停在 paused(budget)，支持用户追加累计上限后从当前批次续跑。
  */
 import { dirname, join } from "node:path";
@@ -35,7 +36,7 @@ const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "max
 const BATCH_TIMEOUT_MS = 120_000;
 const PAUSED_JOB_TTL_MS = 30 * 60_000;
 const FINISHED_JOB_TTL_MS = 5 * 60_000;
-const TRACE_TEXT_MAX = 120_000;
+const TRACE_TEXT_MAX = 200_000;
 const TRACE_TOOL_MAX = 40;
 
 /** 严格校验 model 格式，防止 CLI 参数注入。 */
@@ -132,6 +133,21 @@ function previewOf(value, max = 1200) {
 	return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
+/** 完整文本（历史保留全文）；超长时截断并标注。 */
+function fullTextOf(value, max) {
+	if (value === null || value === undefined) return "";
+	let text;
+	if (typeof value === "string") text = value;
+	else {
+		try {
+			text = JSON.stringify(value);
+		} catch {
+			text = String(value);
+		}
+	}
+	return text.length > max ? `${text.slice(0, max)}\n…（已截断 ${text.length - max} 字）` : text;
+}
+
 /**
  * 使用独立 pi RPC 子进程执行单批推理；调用结束后立刻销毁子进程，保证跨批零上下文残留。
  */
@@ -171,7 +187,8 @@ async function runBatchWithPi({
 	let streamedChars = 0;
 	const startedAt = Date.now();
 
-	// 临时对话：本批上下文摘要 + 模型思考/输出 + 工具调用（每 800ms 或新增 500 字符刷一次，工具事件立即刷）
+	// 临时对话：本批上下文 + 模型思考/输出 + 工具调用（每 1s 或新增 800 字符刷一次，工具事件立即刷）
+	// 运行中只带预览，避免每次 upsert 重写大字段；批次结束时（full）才写入完整上下文与工具全文。
 	const batchRounds = Array.isArray(batch.rounds) ? batch.rounds : [];
 	const traceRange =
 		batchRounds.length === 0
@@ -185,24 +202,39 @@ async function runBatchWithPi({
 	const tools = [];
 	let traceFlushAt = 0;
 	let traceFlushSize = 0;
-	const tracePayload = (extra = {}) => ({
-		batchNo: batch.batchNo,
-		attempt,
-		range: traceRange,
-		rounds: batchRounds.length,
-		inputChars: prompt.length,
-		inputPreview: prompt.slice(0, 1200),
-		thinking: thinkingText,
-		text: resultText,
-		tools: tools.map((tool) => ({ ...tool })),
-		status: "running",
-		...extra,
-	});
+	const tracePayload = (extra = {}) => {
+		const { full = false, ...rest } = extra;
+		return {
+			batchNo: batch.batchNo,
+			attempt,
+			range: traceRange,
+			rounds: batchRounds.length,
+			inputChars: prompt.length,
+			inputPreview: prompt.slice(0, 1200),
+			...(full ? { inputText: prompt } : null),
+			thinking: thinkingText,
+			text: resultText,
+			tools: tools.map((tool) =>
+				full
+					? { ...tool }
+					: {
+							name: tool.name,
+							toolCallId: tool.toolCallId,
+							phase: tool.phase,
+							isError: tool.isError,
+							argsPreview: tool.argsPreview,
+							resultPreview: tool.resultPreview,
+							durationMs: tool.durationMs,
+						}),
+			status: "running",
+			...rest,
+		};
+	};
 	const flushTrace = (force = false, extra = {}) => {
 		if (!onTrace) return;
 		const now = Date.now();
 		const size = thinkingText.length + resultText.length;
-		if (!force && now - traceFlushAt < 800 && size - traceFlushSize < 500) return;
+		if (!force && now - traceFlushAt < 1000 && size - traceFlushSize < 800) return;
 		if (!force && now - traceFlushAt < 200) return;
 		traceFlushAt = now;
 		traceFlushSize = size;
@@ -268,6 +300,7 @@ async function runBatchWithPi({
 						toolCallId: event.toolCallId ?? null,
 						phase: "start",
 						argsPreview: previewOf(event.args),
+						argsText: fullTextOf(event.args, 20_000),
 						startedAt: Date.now(),
 					});
 					if (tools.length > TRACE_TOOL_MAX) tools.splice(0, tools.length - TRACE_TOOL_MAX);
@@ -285,6 +318,7 @@ async function runBatchWithPi({
 					ended.phase = "end";
 					ended.isError = event.isError === true;
 					ended.resultPreview = previewOf(event.result, 2000);
+					ended.resultText = fullTextOf(event.result, 20_000);
 					if (ended.startedAt) ended.durationMs = Date.now() - ended.startedAt;
 					if (!target) tools.push(ended);
 					if (tools.length > TRACE_TOOL_MAX) tools.splice(0, tools.length - TRACE_TOOL_MAX);
@@ -310,6 +344,7 @@ async function runBatchWithPi({
 		const durationMs = Date.now() - startedAt;
 		flushTrace(true, {
 			status: "done",
+			full: true,
 			tokensIn: extracted.tokensIn,
 			tokensOut: extracted.tokensOut,
 			cost: Number((extracted.cost || 0).toFixed(6)),
@@ -325,6 +360,7 @@ async function runBatchWithPi({
 	} catch (err) {
 		flushTrace(true, {
 			status: "error",
+			full: true,
 			error: String(err?.message ?? err).slice(0, 600),
 			durationMs: Date.now() - startedAt,
 		});
@@ -499,7 +535,7 @@ export function createProblemRunner(deps) {
 		}
 	};
 
-	/** 任务收尾（确认覆盖/直接落库/丢弃草稿）：删除临时对话，只留任务摘要。 */
+	/** 丢弃草稿：删除临时对话（确认覆盖/直接落库则保留为历史）。 */
 	const dropJobTrace = (jobId) => {
 		if (!stateDb?.deleteSplitTrace) return;
 		try {
@@ -864,8 +900,7 @@ export function createProblemRunner(deps) {
 		job.error = null;
 		job.finishedAt = Date.now();
 		releaseHeavyMemory(job);
-		// 正式树已覆盖写入：临时对话到此无用，保留任务摘要行供历史查看
-		dropJobTrace(job.id);
+		// 正式树已写入：临时对话转为历史记录保留（上下文/思考/工具全文可回看）
 		saveJobRow(job);
 		return result;
 	};

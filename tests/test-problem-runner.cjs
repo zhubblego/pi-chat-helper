@@ -148,7 +148,11 @@ async function waitUntil(fn, timeoutMs = 4000) {
 		});
 		const stored3 = db.getTopicTree("pi", "sess-err");
 		check("跳过失败批后兜底落库且标待确认", skipRes.ok && done3?.status === "done" && stored3.rounds.length === 3 && stored3.rounds.every((r) => r.uncertain), JSON.stringify({ done3, stored3 }));
-		check("覆盖落库后临时对话已清理，任务摘要保留", db.listSplitTrace(started3.jobId).length === 0 && db.getSplitJob(started3.jobId)?.status === "done");
+		check(
+			"覆盖落库后对话保留在历史，任务摘要保留",
+			db.listSplitTrace(started3.jobId).length >= 1 && db.getSplitJob(started3.jobId)?.status === "done" && db.listSplitTrace(started3.jobId).every((row) => row.payload?.inputText),
+			JSON.stringify({ rows: db.listSplitTrace(started3.jobId).length }),
+		);
 		runnerReal.shutdown();
 		delete process.env.FAKE_PI_PROBLEM_MODE;
 		delete process.env.FAKE_PI_TRACE;
