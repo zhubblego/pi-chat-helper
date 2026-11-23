@@ -1267,6 +1267,19 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 			inputText: clip(payload.inputText, 200_000),
 			thinking: clip(payload.thinking, 200_000),
 			text: clip(payload.text, 200_000),
+			events: Array.isArray(payload.events)
+				? payload.events.slice(-200).map((event) =>
+						event?.kind === "thinking"
+							? { ...event, text: clip(event.text, 200_000) }
+							: {
+									...event,
+									argsPreview: clip(event?.argsPreview, 4_000),
+									resultPreview: clip(event?.resultPreview, 4_000),
+									argsText: clip(event?.argsText, 20_000),
+									resultText: clip(event?.resultText, 20_000),
+								},
+					)
+				: [],
 			tools: Array.isArray(payload.tools)
 				? payload.tools.slice(-40).map((tool) => ({
 						...tool,
@@ -1279,7 +1292,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 			truncated: true,
 		};
 		const clipped = jsonText(next, "split trace");
-		return { payloadJson: clipped.length <= SPLIT_TRACE_MAX_CHARS ? clipped : jsonText({ ...next, inputText: "", thinking: "", text: "", tools: [], truncated: true }, "split trace"), truncated: true };
+		return { payloadJson: clipped.length <= SPLIT_TRACE_MAX_CHARS ? clipped : jsonText({ ...next, inputText: "", thinking: "", text: "", events: [], tools: [], truncated: true }, "split trace"), truncated: true };
 	}
 
 	/** 写入/覆盖一行拆分对话（同一批同一尝试反复覆盖，直到批次结束）。 */

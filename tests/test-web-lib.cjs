@@ -29,11 +29,9 @@ const check = (label, cond, extra = "") => {
 		chatSessionRef,
 		isCurrentTurn,
 		modelLabel,
-		consoleStatusLabel,
 		consoleChoiceHint,
 		readChatMode,
 		writeChatMode,
-		forwardStatusLabel,
 		forwardDeliveryLabel,
 		forwardFailureText,
 		formatChars,
@@ -391,7 +389,7 @@ const check = (label, cond, extra = "") => {
 	check("片段：无命中返回 null", hitSnippet({ tool: { result: "abc" } }, ["zzz"]) === null);
 	check("片段：空关键词返回 null", hitSnippet({ tool: { result: "abc" } }, []) === null);
 	check("片段：点号字面量", hitSnippet({ tool: { result: "axb" } }, ["a.b"]) === null);
-	const sn3 = hitSnippet({ tool: { result: "a".repeat(200) + "needle" } }, ["needle"]);
+	const sn3 = hitSnippet({ tool: { result: `${`a`.repeat(200)}needle` } }, ["needle"]);
 	check("片段：长文本窗口截断", sn3?.snippet.startsWith("…"));
 	const snErr = hitSnippet({ error: { message: "Request timed out." } }, ["timed"]);
 	check("片段：错误字段带标签", snErr?.label === "错误" && snErr.snippet.includes("timed out"));
@@ -816,6 +814,8 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("function splitJobListNodes(") &&
 			appSource.includes("function splitJobDetailNodes(") &&
 			appSource.includes("payload.inputText") &&
+			appSource.includes("payload?.events") &&
+			appSource.includes("event?.kind === \"thinking\"") &&
 			styleSource.includes(".split-history-row.is-live") &&
 			styleSource.includes(".split-trace-card") &&
 			appSource.includes("closeTreeConfirm(true)") &&

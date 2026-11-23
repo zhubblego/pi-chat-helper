@@ -1881,6 +1881,36 @@ function splitTraceFacts(payload) {
 /** 把临时对话 payload 转成 chat-activity 的 Step/Words 形状（与对话窗口同一套组件）。 */
 function splitTraceEntries(payload, key) {
 	const entries = [];
+	const events = Array.isArray(payload?.events) ? payload.events : null;
+	if (events) {
+		events.forEach((event, index) => {
+			if (event?.kind === "thinking") {
+				const text = String(event.text ?? "");
+				if (text.trim()) {
+					entries.push({
+						kind: "thought",
+						id: `${key}-ev-${index}`,
+						text,
+						live: payload?.status === "running" && index === events.length - 1,
+					});
+				}
+				return;
+			}
+			entries.push({
+				kind: "call",
+				id: `${key}-ev-${index}`,
+				name: event?.name ?? "tool",
+				status: event?.phase === "end" ? (event?.isError ? "error" : "done") : "running",
+				isError: event?.isError === true,
+				argsPreview: event?.argsPreview,
+				resultPreview: event?.resultPreview,
+				argsText: event?.argsText,
+				resultText: event?.resultText,
+			});
+		});
+		return entries;
+	}
+	// 兼容旧行：合并后的 thinking 一段 + tools 列表
 	const thinking = String(payload?.thinking ?? "");
 	if (thinking.trim()) {
 		entries.push({ kind: "thought", id: `${key}-thought`, text: thinking, live: payload?.status === "running" });

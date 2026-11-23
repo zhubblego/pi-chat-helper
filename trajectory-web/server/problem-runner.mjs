@@ -38,6 +38,7 @@ const PAUSED_JOB_TTL_MS = 30 * 60_000;
 const FINISHED_JOB_TTL_MS = 5 * 60_000;
 const TRACE_TEXT_MAX = 200_000;
 const TRACE_TOOL_MAX = 40;
+const TRACE_EVENT_MAX = 200;
 
 /** 严格校验 model 格式，防止 CLI 参数注入。 */
 export function isValidSplitModel(value) {
@@ -200,8 +201,18 @@ async function runBatchWithPi({
 	let thinkingText = "";
 	let resultText = "";
 	const tools = [];
+	// 有序的思考/工具事件流（与对话栏活动块同构，保留多段思考及其与工具调用的先后顺序）
+	const traceEvents = [];
 	let traceFlushAt = 0;
 	let traceFlushSize = 0;
+	const pushThinking = (delta) => {
+		const last = traceEvents[traceEvents.length - 1];
+		if (last?.kind === "thinking") {
+			if (last.text.length < TRACE_TEXT_MAX) last.text += delta.slice(0, TRACE_TEXT_MAX - last.text.length);
+			return;
+		}
+		if (traceEvents.length < TRACE_EVENT_MAX) traceEvents.push({ kind: "thinking", text: delta });
+	};
 	const tracePayload = (extra = {}) => {
 		const { full = false, ...rest } = extra;
 		return {
@@ -212,19 +223,20 @@ async function runBatchWithPi({
 			inputChars: prompt.length,
 			inputPreview: prompt.slice(0, 1200),
 			...(full ? { inputText: prompt } : null),
-			thinking: thinkingText,
 			text: resultText,
-			tools: tools.map((tool) =>
-				full
-					? { ...tool }
+			events: traceEvents.map((event) =>
+				event.kind === "thinking"
+					? { kind: "thinking", text: event.text }
 					: {
-							name: tool.name,
-							toolCallId: tool.toolCallId,
-							phase: tool.phase,
-							isError: tool.isError,
-							argsPreview: tool.argsPreview,
-							resultPreview: tool.resultPreview,
-							durationMs: tool.durationMs,
+							kind: "tool",
+							name: event.name,
+							toolCallId: event.toolCallId,
+							phase: event.phase,
+							isError: event.isError,
+							argsPreview: event.argsPreview,
+							resultPreview: event.resultPreview,
+							...(full ? { argsText: event.argsText, resultText: event.resultText } : null),
+							durationMs: event.durationMs,
 						}),
 			status: "running",
 			...rest,
@@ -284,8 +296,10 @@ async function runBatchWithPi({
 					const delta = update?.delta;
 					if (typeof delta === "string" && delta) {
 						streamedChars += delta.length;
-						if (update?.type === "thinking_delta") appendTrace("thinking", delta);
-						else if (update?.type === "text_delta") appendTrace("text", delta);
+						if (update?.type === "thinking_delta") {
+							appendTrace("thinking", delta);
+							pushThinking(delta);
+						} else if (update?.type === "text_delta") appendTrace("text", delta);
 						onPhase("streaming", `模型正在输出第 ${batch.batchNo} 批分析结果（已接收 ${streamedChars} 字符）…`);
 						flushTrace();
 					}
@@ -295,15 +309,19 @@ async function runBatchWithPi({
 					} else if (event.toolName === "submit_problem_ops") {
 						onPhase("tool_submit_ops", `模型已提交第 ${batch.batchNo} 批结构化结果，正在校验…`);
 					}
-					tools.push({
+					const toolEvent = {
+						kind: "tool",
 						name: event.toolName ?? "tool",
 						toolCallId: event.toolCallId ?? null,
 						phase: "start",
 						argsPreview: previewOf(event.args),
 						argsText: fullTextOf(event.args, 20_000),
 						startedAt: Date.now(),
-					});
+					};
+					tools.push(toolEvent);
+					traceEvents.push(toolEvent);
 					if (tools.length > TRACE_TOOL_MAX) tools.splice(0, tools.length - TRACE_TOOL_MAX);
+					if (traceEvents.length > TRACE_EVENT_MAX) traceEvents.splice(0, traceEvents.length - TRACE_EVENT_MAX);
 					flushTrace(true);
 				} else if (event?.type === "tool_execution_end") {
 					if (event.toolName === "submit_problem_ops" && Array.isArray(event.result?.details?.ops)) {
@@ -314,14 +332,26 @@ async function runBatchWithPi({
 					const target = [...tools]
 						.reverse()
 						.find((tool) => tool.phase !== "end" && (tool.toolCallId && tool.toolCallId === event.toolCallId ? true : tool.name === event.toolName));
-					const ended = target ?? { name: event.toolName ?? "tool", toolCallId: event.toolCallId ?? null, phase: "start" };
+					const ended =
+						target ?? {
+							kind: "tool",
+							name: event.toolName ?? "tool",
+							toolCallId: event.toolCallId ?? null,
+							phase: "start",
+							argsPreview: previewOf(event.args),
+							argsText: fullTextOf(event.args, 20_000),
+						};
 					ended.phase = "end";
 					ended.isError = event.isError === true;
 					ended.resultPreview = previewOf(event.result, 2000);
 					ended.resultText = fullTextOf(event.result, 20_000);
 					if (ended.startedAt) ended.durationMs = Date.now() - ended.startedAt;
-					if (!target) tools.push(ended);
+					if (!target) {
+						tools.push(ended);
+						traceEvents.push(ended);
+					}
 					if (tools.length > TRACE_TOOL_MAX) tools.splice(0, tools.length - TRACE_TOOL_MAX);
+					if (traceEvents.length > TRACE_EVENT_MAX) traceEvents.splice(0, traceEvents.length - TRACE_EVENT_MAX);
 					flushTrace(true);
 				} else if (event?.type === "agent_end") {
 					finish(resolvePromise, { messages: event.messages ?? [] });
@@ -500,7 +530,7 @@ export function createProblemRunner(deps) {
 
 	const isoOf = isoTimeOf;
 
-	/** 把内存任务投影成 summar 行写进 SQLite（运行中每次状态变化都更新）。 */
+	/** 把内存任务投影成 summary 行写进 SQLite（运行中每次状态变化都更新）。 */
 	const saveJobRow = (job) => {
 		if (!stateDb?.saveSplitJob) return;
 		const issues = job.finalized?.issues?.length ?? job.result?.issues ?? job.working?.issues?.size ?? 0;

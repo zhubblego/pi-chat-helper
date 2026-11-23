@@ -101,6 +101,13 @@ async function waitUntil(fn, timeoutMs = 4000) {
 		const traceText = fs.readFileSync(traceFile, "utf8");
 		check("fake-pi 工具提交完成并汇总落库", done1?.status === "done" && stored1.rounds.length === 6 && stored1.issues.length >= 2 && stored1.lastKey === "u6", JSON.stringify({ done1, stored1 }));
 		check("真实 spawn 带 --no-session 与额外上下文环境变量", traceText.includes("--no-session") && traceText.includes("problem-env:qs=1,2,3,4,5|extra=1"), traceText);
+		const trace1 = db.listSplitTrace(started1.jobId);
+		const toolEvent1 = trace1.flatMap((row) => row.payload?.events ?? []).find((event) => event.kind === "tool" && event.name === "submit_problem_ops");
+		check(
+			"拆分对话保留有序事件流与工具全文",
+			trace1.length >= 1 && toolEvent1?.phase === "end" && typeof toolEvent1?.argsText === "string" && Boolean(toolEvent1?.resultText),
+			JSON.stringify({ rows: trace1.length, events: trace1[0]?.payload?.events?.length, tool: toolEvent1 }),
+		);
 
 		// ---- 场景 2：纯文本 JSON 回退（思考块 + 围栏 + 别名）----
 		process.env.FAKE_PI_PROBLEM_MODE = "text-json";
