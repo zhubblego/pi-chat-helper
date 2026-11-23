@@ -1162,11 +1162,12 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	function splitJobRows(where, params, limit) {
 		return db
 			.prepare(
-				`SELECT job_id AS jobId, source, session_id AS sessionId, mode, model, batch_size AS batchSize,
-				        allow_extra_context AS allowExtraContext, thinking, status, stage, pause_reason AS pauseReason,
-				        error, processed, total, batches, trees, issues, tokens_in AS tokensIn, tokens_out AS tokensOut,
-				        cost, started_at AS startedAt, finished_at AS finishedAt, updated_at AS updatedAt
-				 FROM problem_split_job${where} ORDER BY started_at DESC LIMIT ?`,
+				`SELECT j.job_id AS jobId, j.source, j.session_id AS sessionId, j.mode, j.model, j.batch_size AS batchSize,
+				        j.allow_extra_context AS allowExtraContext, j.thinking, j.status, j.stage, j.pause_reason AS pauseReason,
+				        j.error, j.processed, j.total, j.batches, j.trees, j.issues, j.tokens_in AS tokensIn, j.tokens_out AS tokensOut,
+				        j.cost, j.started_at AS startedAt, j.finished_at AS finishedAt, j.updated_at AS updatedAt,
+				        (SELECT COUNT(1) FROM problem_split_trace t WHERE t.job_id = j.job_id) AS traceCount
+				 FROM problem_split_job j${where} ORDER BY j.started_at DESC LIMIT ?`,
 			)
 			.all(...params, limit)
 			.map((row) => ({
@@ -1181,6 +1182,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 				tokensIn: Number(row.tokensIn) || 0,
 				tokensOut: Number(row.tokensOut) || 0,
 				cost: Number(row.cost) || 0,
+				traceCount: Number(row.traceCount) || 0,
 			}));
 	}
 
@@ -1241,10 +1243,8 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		assertOpen();
 		const id = String(jobId ?? "");
 		if (!id) return null;
-		const [row] = splitJobRows(" WHERE job_id = ?", [id], 1);
-		if (!row) return null;
-		const count = db.prepare("SELECT COUNT(1) AS n FROM problem_split_trace WHERE job_id = ?").get(id);
-		return { ...row, traceCount: Number(count?.n) || 0 };
+		const [row] = splitJobRows(" WHERE j.job_id = ?", [id], 1);
+		return row ?? null;
 	}
 
 	/** 某会话的拆分历史（进行中/暂停/完成都包含），新的在前。 */
@@ -1253,7 +1253,7 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
 		const capped = Math.min(SPLIT_JOB_LIMIT_MAX, Math.max(1, Math.floor(Number(limit) || 20)));
-		return splitJobRows(" WHERE source = ? AND session_id = ?", [src, sid], capped);
+		return splitJobRows(" WHERE j.source = ? AND j.session_id = ?", [src, sid], capped);
 	}
 
 	/** 裁剪过大的对话行：保留结构与预览，超出部分标 truncated。 */
