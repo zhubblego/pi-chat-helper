@@ -2940,9 +2940,8 @@ function renderEvent(ev, terms = [], cropped = false) {
 }
 
 /** 问题树主题图：每条泳道一棵根问题，主线=根问题，彩色侧枝层=子问题，零转换直接渲染。 */
-function treeCanvas(tree) {
+function treeCanvas(tree, layout = layoutProblemTree(tree)) {
 	const NS = "http://www.w3.org/2000/svg";
-	const layout = layoutProblemTree(tree);
 	const subCount = Math.max(0, layout.issues.length - 1);
 
 	const svg = document.createElementNS(NS, "svg");
@@ -2953,6 +2952,7 @@ function treeCanvas(tree) {
 	svg.setAttribute("role", "group");
 	svg.setAttribute("aria-label", `${tree.title}（${layout.nodes.length} 轮，${subCount} 个子问题）`);
 	svg.dataset.tree = tree.id;
+	svg._layout = layout;
 	svg._childrenOf = layout.childrenOf;
 	svg._descendantsOf = layout.descendantsOfIssue;
 
@@ -3035,6 +3035,68 @@ function treeCanvas(tree) {
 		svg.append(g);
 	}
 	return svg;
+}
+
+/** 泳道左侧名称列：每个问题一行，按 depth 缩进，颜色与画布一致；悬停高亮、点击进入该分支。 */
+function treeLaneLabels(tree, layout, canvas) {
+	const labels = h("div", { class: "tree-lane-labels", style: `height:${layout.height}px` });
+	for (const issue of layout.issues) {
+		const lane = layout.laneOfIssue.get(issue.id) ?? 0;
+		const color = layout.colorOfIssue.get(issue.id) ?? "";
+		const depth = Math.max(0, Number(issue.depth) || 0);
+		const first = (Number(issue.firstQ) || 0) + 1;
+		const last = (Number(issue.lastQ) || 0) + 1;
+		const isRoot = issue.id === layout.rootId;
+		const label = h(
+			"button",
+			{
+				class: `tree-lane-label${isRoot ? " is-root" : ""}`,
+				type: "button",
+				style: `top:${12 + lane * TREE_LANE_H - 9}px;padding-left:${8 + depth * 14}px`,
+				title: `${issue.title}（${first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮`}）`,
+				dataset: { issue: issue.id },
+			},
+			h("span", { class: "tree-lane-dot", style: color ? `background:${color}` : "" }),
+			h("span", { class: "tree-lane-name", text: `${isRoot ? "" : `${issue.id} `}${issue.title}` }),
+			h("span", { class: "tree-lane-range", text: first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮` }),
+		);
+		label.addEventListener("mouseenter", () => focusTreeBranch(canvas, issue.id));
+		label.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
+		label.addEventListener("click", (event) => {
+			event.stopPropagation();
+			enterTree(tree.id, Number(issue.firstQ) || 0, isRoot ? null : issue.id);
+		});
+		labels.append(label);
+	}
+	return labels;
+}
+
+/** 泳道头的子问题 chips：直接列出 I2/I3 的名称与轮次范围，点击进入该分支。 */
+function treeBandIssues(tree, layout) {
+	const children = layout.issues.filter((issue) => issue.id !== layout.rootId && issue.parentId);
+	if (!children.length) return null;
+	const nodes = [h("span", { class: "tree-band-issues-label", text: "子问题" })];
+	for (const issue of children.slice(0, 6)) {
+		const first = (Number(issue.firstQ) || 0) + 1;
+		const last = (Number(issue.lastQ) || 0) + 1;
+		const color = layout.colorOfIssue.get(issue.id) ?? "";
+		nodes.push(
+			h(
+				"button",
+				{
+					class: "tree-band-issue",
+					type: "button",
+					title: issue.goal || issue.title,
+					dataset: { issue: issue.id, tree: tree.id, round: String(Number(issue.firstQ) || 0) },
+				},
+				h("span", { class: "tree-band-issue-dot", style: color ? `background:${color}` : "" }),
+				h("span", { class: "tree-band-issue-name", text: `${issue.id} ${issue.title}` }),
+				h("span", { class: "tree-band-issue-range", text: first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮` }),
+			),
+		);
+	}
+	if (children.length > 6) nodes.push(h("span", { class: "tree-band-issues-more", text: `+${children.length - 6}` }));
+	return h("div", { class: "tree-band-issues" }, ...nodes);
 }
 
 /** 折叠：脑图式收起该节点的所有下游节点与子问题（沿 visual parent 链）。 */
@@ -3486,59 +3548,66 @@ function renderTopicOverview() {
 		const range = lo === hi ? `第 ${lo} 轮` : `${rounds.length} 轮（${lo}–${hi} 区间）`;
 		const subIssues = Math.max(0, (tree.issues?.length ?? 1) - 1);
 		const headTitle = tree.goal ? `${tree.title}\n目标：${tree.goal}` : tree.title;
+		const layout = layoutProblemTree(tree);
 		return h(
 			"section",
 			{ class: tree.manual ? "tree-band is-manual" : "tree-band", dataset: { tree: tree.id } },
 			h(
-				"button",
-				{ class: "tree-band-head", type: "button", dataset: { bandHead: tree.id }, title: headTitle },
-				h("span", { class: "tree-band-title", text: tree.title }),
-				h(
-					"span",
-					{ class: "tree-band-meta" },
-					tree.manual ? h("span", { class: "tree-band-manual", text: "手动" }) : null,
-					h("span", { text: range }),
-					subIssues ? h("span", { text: `${subIssues} 个子问题` }) : null,
-				),
-			),
-			h(
 				"div",
-				{ class: "tree-band-canvas" },
-				(() => {
-					const canvas = treeCanvas(tree);
-					const collapsedFor = () =>
-						new Set([...state.treeCollapsed].filter((item) => item.startsWith(`${tree.id}:`)).map((item) => item.slice(tree.id.length + 1)));
-					applyTreeCollapse(canvas, collapsedFor());
-					canvas.addEventListener("mouseover", (event) => {
-						const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
-						if (group) focusTreeBranch(canvas, group.dataset.issue || "");
-					});
-					canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
-					canvas.addEventListener("click", (event) => {
-						const target = event.target instanceof Element ? event.target : null;
-						const group = target ? target.closest(".tree-node-group") : null;
-						if (!group) return;
-						event.stopPropagation();
-						const key = group.dataset.key;
-						const action = treeNodeClickAction({
-							children: group.dataset.children,
-							kind: group.dataset.kind,
-							isBranch: group.dataset.isBranch === "1",
-						});
-						// 有下游节点：原地收起/展开
-						if (action === "toggle") {
-							const composite = `${group.dataset.tree}:${key}`;
-							if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
-							else state.treeCollapsed.add(composite);
-							applyTreeCollapse(canvas, collapsedFor());
-							return;
-						}
-						const branchIssueId = action === "enter-branch" ? group.dataset.issue : null;
-						enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId);
-					});
-					return canvas;
-				})(),
+				{ class: "tree-band-head" },
+				h(
+					"button",
+					{ class: "tree-band-title-btn", type: "button", dataset: { bandHead: tree.id }, title: headTitle },
+					h("span", { class: "tree-band-title", text: tree.title }),
+					h(
+						"span",
+						{ class: "tree-band-meta" },
+						tree.manual ? h("span", { class: "tree-band-manual", text: "手动" }) : null,
+						h("span", { text: range }),
+						subIssues ? h("span", { text: `${subIssues} 个子问题` }) : null,
+					),
+				),
+				treeBandIssues(tree, layout),
 			),
+			(() => {
+				const canvas = treeCanvas(tree, layout);
+				const collapsedFor = () =>
+					new Set([...state.treeCollapsed].filter((item) => item.startsWith(`${tree.id}:`)).map((item) => item.slice(tree.id.length + 1)));
+				applyTreeCollapse(canvas, collapsedFor());
+				canvas.addEventListener("mouseover", (event) => {
+					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+					if (group) focusTreeBranch(canvas, group.dataset.issue || "");
+				});
+				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
+				canvas.addEventListener("click", (event) => {
+					const target = event.target instanceof Element ? event.target : null;
+					const group = target ? target.closest(".tree-node-group") : null;
+					if (!group) return;
+					event.stopPropagation();
+					const key = group.dataset.key;
+					const action = treeNodeClickAction({
+						children: group.dataset.children,
+						kind: group.dataset.kind,
+						isBranch: group.dataset.isBranch === "1",
+					});
+					// 有下游节点：原地收起/展开
+					if (action === "toggle") {
+						const composite = `${group.dataset.tree}:${key}`;
+						if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
+						else state.treeCollapsed.add(composite);
+						applyTreeCollapse(canvas, collapsedFor());
+						return;
+					}
+					const branchIssueId = action === "enter-branch" ? group.dataset.issue : null;
+					enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId);
+				});
+				return h(
+					"div",
+					{ class: "tree-band-body" },
+					treeLaneLabels(tree, layout, canvas),
+					h("div", { class: "tree-band-canvas" }, canvas),
+				);
+			})(),
 		);
 	});
 
@@ -3571,7 +3640,7 @@ function renderTopicOverview() {
 			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
 			h("span", {
 				class: "muted tree-graph-hint",
-				text: "每条泳道=主问题，彩色层=子问题；悬停高亮子问题；点有后续的节点收起/展开；末节点进入；右键调整",
+				text: "左侧泳道名=问题层级（缩进即子问题）；泳道头子问题可点击进入；悬停高亮子问题；点有后续的节点收起/展开；末节点进入；右键调整",
 			}),
 		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
@@ -3607,15 +3676,21 @@ function renderTopicOverview() {
 	});
 	graph.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
-		const bandHead = target?.closest(".tree-band-head");
 		if (target?.closest(".tree-node-group")) return;
+		const issueChip = target?.closest(".tree-band-issue");
+		if (issueChip) {
+			enterTree(issueChip.dataset.tree, Number(issueChip.dataset.round) || 0, issueChip.dataset.issue);
+			return;
+		}
+		const bandHead = target?.closest("[data-band-head]");
 		if (bandHead) enterTree(bandHead.dataset.bandHead);
 	});
 	graph.addEventListener("contextmenu", (event) => {
 		tip.hidden = true; // 右键菜单出现时立刻收起悬停提示，避免两层浮层叠着
 		const target = event.target instanceof Element ? event.target : null;
+		if (target?.closest(".tree-band-issue")) return;
 		const group = target?.closest(".tree-node-group");
-		const bandHead = target?.closest(".tree-band-head");
+		const bandHead = target?.closest("[data-band-head]");
 		if (group) {
 			event.preventDefault();
 			openTreeMenu(event.clientX, event.clientY, { treeId: group.dataset.tree, nodeKey: group.dataset.key });

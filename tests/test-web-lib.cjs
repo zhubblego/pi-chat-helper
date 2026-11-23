@@ -847,6 +847,10 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-edge.is-trunk") &&
 			styleSource.includes(".tree-edge.is-link") &&
 			styleSource.includes(".tree-band") &&
+			appSource.includes("function treeLaneLabels(") &&
+			appSource.includes("function treeBandIssues(") &&
+			styleSource.includes(".tree-lane-label") &&
+			styleSource.includes(".tree-band-issue") &&
 			styleSource.includes(".tree-tip") &&
 			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId)") &&
 			appSource.includes('action === "enter-branch" ? group.dataset.issue : null') &&
