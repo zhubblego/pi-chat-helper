@@ -46,10 +46,12 @@ import {
 	taskShort,
 	toggleAllTools,
 } from "./lib.js";
-import { classifyTreeEdge, treeNodeClickAction } from "./tree-edges.js";
-import { chatSessionRef, consoleStatusLabel, pruneContextIds } from "./chat-lib.js";
+import { layoutProblemTree, issueScopeKeys, treeNodeClickAction, TREE_STEP, TREE_LANE_H } from "./tree-edges.js";
+import { chatSessionRef, consoleStatusLabel, pruneContextIds, formatChars } from "./chat-lib.js";
 import { closeNoteDetail, mountKnowledge, refreshKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
+import { ActivityBlock } from "./chat-activity.js";
+import { h as preactH, render as preactRender } from "preact";
 import { clearLegacyGlobalPrefs, normalizeGlobalPrefs, normalizeToolsPrefs, readLegacyGlobalPrefs } from "./prefs.js";
 import { loadSessionPrefs, updateSessionPrefs } from "./session-prefs.js";
 
@@ -92,10 +94,28 @@ const state = {
 	treesOverrideCount: 0,
 	treesStaleOverrides: 0,
 	treesExcluded: [],
+	treesUncertainCount: 0,
+	treesActiveJob: null,
+	treesStats: null,
 	treeMenu: null,
 	treeError: "",
 	splitJob: null,
+	splitSnap: null,
 	pendingSplit: null,
+	// 拆分菜单（执行 / 状态）与状态面板（进行中 / 历史 / 对话）
+	splitOpen: false,
+	splitHistory: [],
+	splitHistoryAt: 0,
+	splitHistoryError: "",
+	splitHistoryJobId: null,
+	splitStatusTab: "active",
+	splitTrace: [],
+	splitTraceJobId: null,
+	splitTraceLoading: false,
+	splitTraceSeq: 0,
+	splitTraceOpen: new Set(),
+	splitTraceSteps: new Set(),
+	splitTraceTextOpen: new Set(),
 	sortOpen: false,
 	searchIndex: new TrajectorySearchIndex(),
 	query: "",
@@ -178,6 +198,9 @@ let globalPrefs = {
 	roundOrder: "asc",
 	// 拆分用模型（"" = 仅规则）：全局偏好，设置对话框里选
 	treeSplitModel: "",
+	treeSplitBatchSize: 25,
+	treeSplitExtraContext: false,
+	treeSplitThinking: "off",
 	chatOpen: false,
 	chatWidth: 0,
 	composerHeight: 0,
@@ -324,6 +347,14 @@ const ICONS = {
 		["path", { d: "M1.8 7.1 6 9.5l4.2-2.4" }],
 	],
 	check: [["path", { d: "M2.6 6.3 4.9 8.7 9.4 3.6" }]],
+	// 执行：实心三角（拆分菜单项）
+	play: [["path", { d: "M3.6 2.2 9.4 6l-5.8 3.8z", fill: "currentColor", stroke: "none" }]],
+	// 历史：时钟箭头（拆分历史）
+	history: [
+		["path", { d: "M2.2 3.8A4.4 4.4 0 1 1 1.8 6" }],
+		["path", { d: "M1.6 1.8v2.4h2.4" }],
+		["path", { d: "M6 3.6V6l1.8 1.2" }],
+	],
 	// 排序：上下双向箭头（轮次从旧到新／从新到旧）
 	sort: [
 		["path", { d: "M3.4 10.2V1.8M1.7 3.5 3.4 1.8 5.1 3.5" }],
@@ -394,6 +425,9 @@ function applyGlobalPrefs(global) {
 		updateSortButton();
 	}
 	if (typeof normalized.treeSplitModel === "string") globalPrefs.treeSplitModel = normalized.treeSplitModel;
+	if (Number.isFinite(Number(normalized.treeSplitBatchSize))) globalPrefs.treeSplitBatchSize = Math.min(100, Math.max(5, Math.round(Number(normalized.treeSplitBatchSize))));
+	if (typeof normalized.treeSplitExtraContext === "boolean") globalPrefs.treeSplitExtraContext = normalized.treeSplitExtraContext;
+	if (normalized.treeSplitThinking) globalPrefs.treeSplitThinking = normalized.treeSplitThinking;
 	if (typeof normalized.chatOpen === "boolean") globalPrefs.chatOpen = normalized.chatOpen;
 	if (normalized.chatWidth !== undefined) globalPrefs.chatWidth = normalized.chatWidth;
 	if (normalized.composerHeight !== undefined) globalPrefs.composerHeight = normalized.composerHeight;
@@ -1141,7 +1175,7 @@ function updatePerspectiveButton() {
 	const branch = state.treeBranch;
 	title.textContent = tree
 		? branch
-			? `主题：${tree.title} · 分支 @第 ${Number(branch.qIndex) + 1} 轮`
+			? `主题：${tree.title} · ${branch.issueTitle || `第 ${Number(branch.qIndex) + 1} 轮`}`
 			: `主题：${tree.title}`
 		: state.treeArchive
 			? "已移出"
@@ -1150,14 +1184,35 @@ function updatePerspectiveButton() {
 	title.classList.toggle("is-tree", Boolean(tree));
 }
 
-// ---------------------------------------------------------------- 主题树（拆分 + 视图）
+// ---------------------------------------------------------------- 问题树（主题视图：拆分 + 视图）
 
 const TREES_TTL_MS = 30_000;
 
-/** 轮次在树里的节点键：与 server/topic-tree.mjs 的 questionNodeKey 一致。 */
+/** 轮次在树里的节点键：与 server/problem-tree.mjs 的 questionNodeKey 一致。 */
 function questionNodeKey(question) {
 	const user = (question?.events ?? []).find((event) => event?.kind === "user" && typeof event.id === "string" && event.id);
 	return user?.id ?? `q${question?.index ?? "?"}`;
+}
+
+function syncTreesFromPayload(data) {
+	state.trees = Array.isArray(data?.trees) ? data.trees : [];
+	state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
+	const rc = Number(data?.overrideCount?.rounds) || 0;
+	const ic = Number(data?.overrideCount?.issues) || 0;
+	state.treesOverrideCount = rc + ic;
+	state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
+	state.treesExcluded = Array.isArray(data?.excluded) ? data.excluded : [];
+	state.treesStats = data?.stats ?? null;
+	state.treesActiveJob = data?.activeJob ?? null;
+	if (data?.activeJob?.status === "running" && !state.splitJob) {
+		attachSplitPolling(data.activeJob.jobId, data.activeJob);
+	} else {
+		syncSplitButtonFromJob(state.splitJob ? state.splitSnap : state.treesActiveJob);
+	}
+	state.treesUncertainCount = state.trees.reduce(
+		(sum, tree) => sum + (tree.rounds ?? []).filter((r) => r.uncertain).length,
+		0,
+	);
 }
 
 async function loadTrees(force = false) {
@@ -1173,28 +1228,27 @@ async function loadTrees(force = false) {
 		const res = await fetch(`/api/trees?${params}`);
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-		state.trees = Array.isArray(data?.trees) ? data.trees : [];
-		state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
-		state.treesOverrideCount = Number(data?.overrideCount?.nodes) || 0;
-		state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
-		state.treesExcluded = Array.isArray(data?.excluded) ? data.excluded : [];
+		syncTreesFromPayload(data);
 	} catch {
 		state.trees = [];
 		state.treesOverrideCount = 0;
 		state.treesStaleOverrides = 0;
 		state.treesExcluded = [];
+		state.treesUncertainCount = 0;
+		state.treesActiveJob = null;
 	}
 	state.treesAt = Date.now();
 	// 当前主题被重新拆分后可能已不存在
 	if (state.treeId && !state.trees.some((tree) => tree.id === state.treeId)) {
 		state.treeId = null;
 		state.treeKeys = null;
+		state.treeBranch = null;
 		renderMain();
 	}
 	updatePerspectiveButton();
 }
 
-/** 主题总览：一棵树一张卡片；点卡片进入树内轨迹视图。 */
+/** 主题总览：问题树整页图。 */
 function openTopics() {
 	state.treeOverview = true;
 	state.treeArchive = false;
@@ -1224,38 +1278,7 @@ function openTreeArchive() {
 	});
 }
 
-/**
- * 分支范围：该分支线的完整轮次——从分叉点（侧枝根的父节点，如 22 前面的 20、47 前面的 34）
- * 到点击节点，再带上点击节点的所有后代；不含兄弟分支，也不继续往分叉点之前上溯。
- */
-function branchScopeKeys(tree, branchKey) {
-	const layout = treeBranchLayout(tree);
-	const byKey = layout.byKey;
-	const clicked = byKey.get(branchKey);
-	if (!clicked) return { keys: [], qIndex: null };
-	const keys = new Set();
-	const rootKey = layout.colorRoot.get(clicked.key) ?? clicked.key;
-	let cursor = clicked;
-	while (cursor) {
-		keys.add(cursor.key);
-		if (cursor.key === rootKey) break;
-		cursor = cursor.parent ? byKey.get(cursor.parent) : null;
-	}
-	const root = byKey.get(rootKey);
-	const fork = root?.parent ? byKey.get(root.parent) : null;
-	if (fork) keys.add(fork.key);
-	const walk = (key) => {
-		for (const child of tree.nodes ?? []) {
-			if (child.parent !== key || keys.has(child.key)) continue;
-			keys.add(child.key);
-			walk(child.key);
-		}
-	};
-	walk(branchKey);
-	return { keys: [...keys], qIndex: clicked.qIndex };
-}
-
-function enterTree(treeId, round = null, branchKey = null) {
+function enterTree(treeId, round = null, branchIssueId = null) {
 	state.treeOverview = false;
 	state.treeArchive = false;
 	if (!treeId) {
@@ -1268,12 +1291,12 @@ function enterTree(treeId, round = null, branchKey = null) {
 		if (!tree) {
 			state.treeKeys = null;
 			state.treeBranch = null;
-		} else if (branchKey) {
-			const scope = branchScopeKeys(tree, branchKey);
+		} else if (branchIssueId) {
+			const scope = issueScopeKeys(tree, branchIssueId);
 			state.treeKeys = new Set(scope.keys);
-			state.treeBranch = { key: branchKey, qIndex: scope.qIndex };
+			state.treeBranch = { issueId: scope.issueId, issueTitle: scope.issueTitle, qIndex: round };
 		} else {
-			state.treeKeys = new Set(tree.nodes.map((node) => node.key));
+			state.treeKeys = new Set((tree.rounds ?? []).map((item) => item.key));
 			state.treeBranch = null;
 		}
 	}
@@ -1297,22 +1320,174 @@ function setSplitButton(label, options = {}) {
 	const btn = el("split-btn");
 	btn.setAttribute("aria-pressed", String(options.busy === true));
 	btn.classList.toggle("is-busy", options.busy === true);
-	btn.title = options.busy ? "正在拆分主题：点击取消" : "按主题拆分轨迹（规则切分，可在设置里指定模型）";
+	btn.title =
+		options.title ||
+		(options.busy
+			? "正在分析问题树：点击展开菜单查看状态或取消"
+			: "问题树拆分：点击选择执行或查看状态");
+	if (state.splitOpen) renderSplitMenu();
+}
+
+function syncSplitButtonFromJob(snap) {
+	if (state.splitJob) {
+		const b = snap?.batches > 0 ? ` ${snap.batch || 1}/${snap.batches}` : "";
+		const sec = snap?.elapsedMs ? ` · ${Math.floor(snap.elapsedMs / 1000)}s` : "";
+		setSplitButton(`拆分${b}`, { busy: true, title: `正在分析问题树${b}${sec}（点击打开状态框）` });
+		return;
+	}
+	if (snap?.status === "paused") {
+		setSplitButton("拆分·暂停", { busy: false, title: "问题树拆分已暂停：点击打开状态框继续或丢弃" });
+		return;
+	}
+	if (snap?.status === "ready") {
+		setSplitButton("拆分·待确认", { busy: false, title: "问题树拆分已完成：点击打开状态框确认覆盖" });
+		return;
+	}
+	setSplitButton("拆分");
 }
 
 function stopSplitPolling() {
 	if (state.splitJob?.timer) clearInterval(state.splitJob.timer);
 }
 
-/** 覆盖确认弹窗：新结果已在服务端就绪（ready），确认才落库。 */
-function openTreeConfirm(info) {
-	state.pendingSplit = info;
-	el("tree-confirm-text").textContent = `已拆出 ${info.trees} 棵新主题，是否覆盖当前 ${info.existing || "已有"} 棵？放弃则保留原结果。`;
-	el("tree-confirm").hidden = false;
-	el("tree-confirm-ok").focus();
+// ---------------------------------------------------------------- 拆分菜单（执行 / 状态）
+
+/** 当前拆分运行态：以内存轮询任务优先，其次投影里的活动任务。 */
+function splitRunState() {
+	const snap = state.splitJob ? state.splitSnap : state.treesActiveJob;
+	const running = Boolean(state.splitJob) || snap?.status === "running";
+	const paused = !running && (snap?.status === "paused" || snap?.status === "ready");
+	return { snap: snap ?? null, running, paused };
 }
 
-/** 关闭覆盖弹窗；discard=true 时通知服务端丢弃 ready 结果。 */
+function renderSplitMenu() {
+	const { snap, running, paused } = splitRunState();
+	const execLabel = running ? "执行中" : paused ? (snap?.status === "ready" ? "待确认覆盖" : "继续执行") : "执行";
+	const execHint = running
+		? "正在拆分：点击取消本次执行（保留已分析批次，可在状态框继续）"
+		: paused
+			? "继续已暂停的拆分（待确认覆盖时打开状态框）"
+			: "按模型分析用户提问并构建问题树";
+	const statusHint = running ? "进行中" : snap?.status === "paused" ? "已暂停" : snap?.status === "ready" ? "待确认" : "";
+	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "问题树拆分" })];
+	nodes.push(
+		h(
+			"button",
+			{
+				class: `menu-item${running ? " is-busy" : ""}`,
+				type: "button",
+				role: "menuitem",
+				title: execHint,
+				dataset: { splitAction: "run" },
+			},
+			running ? h("span", { class: "split-menu-dot", "aria-hidden": "true" }) : svgIcon("play", "menu-item-icon"),
+			h("span", { class: "menu-item-label", text: execLabel }),
+			running ? h("span", { class: "split-menu-hint", text: "点击取消" }) : null,
+		),
+	);
+	nodes.push(
+		h(
+			"button",
+			{
+				class: "menu-item",
+				type: "button",
+				role: "menuitem",
+				title: "查看进行中的拆分、临时对话与历史记录",
+				dataset: { splitAction: "status" },
+			},
+			svgIcon("history", "menu-item-icon"),
+			h("span", { class: "menu-item-label", text: "状态" }),
+			statusHint ? h("span", { class: "split-menu-hint is-status", text: statusHint }) : null,
+		),
+	);
+	el("split-menu").replaceChildren(...nodes);
+}
+
+function setSplitMenuOpen(open) {
+	state.splitOpen = open;
+	el("split-menu").hidden = !open;
+	el("split-btn").setAttribute("aria-expanded", String(open));
+	if (!open) return;
+	renderSplitMenu();
+	// 打开时拉一次最新投影，确保菜单里的执行态与真实任务一致
+	if (!state.splitJob && state.selectedId) {
+		void loadTrees(true).then(() => {
+			if (state.splitOpen) renderSplitMenu();
+		});
+	}
+	el("split-menu").querySelector('button[role^="menuitem"]')?.focus();
+}
+
+/** 菜单「状态」：有运行中/暂停/待确认任务时直接看进行中，否则打开历史。 */
+async function openSplitStatusPanel() {
+	const { snap } = splitRunState();
+	const active = Boolean(snap && ["running", "paused", "ready"].includes(snap.status));
+	state.splitStatusTab = active ? "active" : "history";
+	state.splitHistoryJobId = null;
+	if (splitStatusModal) {
+		splitStatusModal.snap = active ? snap : EMPTY_SPLIT_SNAP;
+		renderSplitStatusDialog(splitStatusModal.snap);
+		if (!active) void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+		return;
+	}
+	openSplitStatusDialog(active ? snap : EMPTY_SPLIT_SNAP);
+}
+
+/** 菜单「执行」：重新开始 / 取消执行中 / 继续暂停。 */
+async function runSplitFromMenu() {
+	const { snap, running, paused } = splitRunState();
+	if (running) {
+		await cancelSplit(false, snap?.jobId);
+		return;
+	}
+	if (paused) {
+		if (!snap?.jobId) return;
+		if (snap.status === "ready") {
+			openSplitStatusDialog(snap);
+			return;
+		}
+		await continueSplitJob(snap.jobId);
+		return;
+	}
+	await startSplit();
+}
+
+/** 续跑任务（菜单与状态框共用）。 */
+async function continueSplitJob(jobId, body = {}) {
+	try {
+		const res = await fetch("/api/trees/split/continue", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ jobId, ...body }),
+		});
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		attachSplitPolling(data.jobId, data);
+		openSplitStatusDialog(data);
+		setSync("已继续分析问题树…", "ok");
+	} catch (err) {
+		setSync(`续跑失败：${err.message}`, "err");
+	}
+}
+
+function formatTokenCount(n) {
+	const num = Number(n) || 0;
+	return num >= 1000 ? `${(num / 1000).toFixed(1)}k` : String(num);
+}
+
+function formatUsdCost(cost) {
+	const num = Number(cost);
+	if (!Number.isFinite(num) || num <= 0) return "—";
+	return num < 0.01 ? `$${num.toFixed(4)}` : `$${num.toFixed(3)}`;
+}
+
+function formatDurationSec(ms) {
+	const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+	if (sec < 60) return `${sec}s`;
+	return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+}
+
+/** 关闭覆盖弹窗（覆盖入口已统一到拆分状态框；此函数保留给放弃分支）。 */
 function closeTreeConfirm(discard = false) {
 	const info = state.pendingSplit;
 	state.pendingSplit = null;
@@ -1321,63 +1496,949 @@ function closeTreeConfirm(discard = false) {
 		void fetch("/api/trees/cancel", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ jobId: info.jobId }),
+			body: JSON.stringify({ jobId: info.jobId, discard: true }),
 		}).catch(() => {});
 	}
 }
 
-/** 确认覆盖：落库 → 刷新主题列表。 */
-async function commitTreeSplit() {
-	const info = state.pendingSplit;
-	if (!info?.jobId) return;
+/** 确认覆盖：汇总落库 → 刷新问题树视图。 */
+async function commitTreeSplit(explicitJobId = null) {
+	const jobId = explicitJobId || state.pendingSplit?.jobId || state.splitSnap?.jobId;
+	const fallbackTrees = state.pendingSplit?.trees ?? state.splitSnap?.trees ?? 0;
+	if (!jobId) return;
 	state.pendingSplit = null;
 	el("tree-confirm").hidden = true;
 	try {
 		const res = await fetch("/api/trees/commit", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ jobId: info.jobId }),
+			body: JSON.stringify({ jobId }),
 		});
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		state.splitSnap = data;
 		await loadTrees(true);
+		syncSplitButtonFromJob(state.treesActiveJob);
+		resetSplitTraceCache();
+		await loadSplitHistory({ force: true });
+		if (splitStatusModal) renderSplitStatusDialog(data);
 		if (state.treeOverview) renderMain();
-		setSync(`已覆盖为 ${data.trees ?? info.trees} 棵主题树`, "ok");
+		setSync(`已覆盖为 ${data.trees ?? fallbackTrees} 个主问题`, "ok");
 	} catch (err) {
 		setSync(`覆盖失败：${err.message}`, "err");
 	}
 }
 
-/** 取消拆分：只丢弃本次中间态，不动已有树与视图。 */
-async function cancelSplit() {
-	const job = state.splitJob;
-	if (!job) return;
+/** 取消/暂停拆分：不动已落库的旧树与当前视图。 */
+async function cancelSplit(discard = false, explicitJobId = null) {
+	const jobId = explicitJobId || state.splitJob?.id || state.splitSnap?.jobId || state.treesActiveJob?.jobId;
+	if (!jobId) return;
 	stopSplitPolling();
 	state.splitJob = null;
-	setSplitButton("拆分");
 	try {
 		const res = await fetch("/api/trees/cancel", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ jobId: job.id }),
+			body: JSON.stringify({ jobId, discard }),
 		});
 		const data = await res.json().catch(() => null);
 		if (res.ok && data?.status === "done") {
-			// 手速太快：任务已经落库，按完成处理，别谎报“已取消”
+			state.splitSnap = data;
 			await loadTrees(true);
-			setSync(`已拆出 ${data.trees ?? state.trees.length} 棵主题树`, "ok");
+			syncSplitButtonFromJob(state.treesActiveJob);
+			if (splitStatusModal) renderSplitStatusDialog(data);
+			setSync(`已整理出 ${data.trees ?? state.trees.length} 个主问题`, "ok");
 			return;
 		}
-		setSync("已取消拆分", "warn");
+		state.splitSnap = discard ? null : data;
+		await loadTrees(true);
+		syncSplitButtonFromJob(state.treesActiveJob);
+		if (discard) resetSplitTraceCache();
+		if (discard) await loadSplitHistory({ force: true });
+		if (discard) closeSplitStatusDialog();
+		else if (splitStatusModal && data) renderSplitStatusDialog(data);
+		if (state.treeOverview) renderMain();
+		setSync(discard ? "已丢弃拆分草稿" : "已暂停拆分（保留已分析批次）", "warn");
 	} catch {
-		/* 取消失败也不影响本地已恢复的状态 */
+		syncSplitButtonFromJob(null);
 	}
 }
 
-async function startSplit() {
+function attachSplitPolling(jobId, initialSnap = null) {
+	stopSplitPolling();
+	const job = { id: jobId, timer: null };
+	state.splitJob = job;
+	if (initialSnap) state.splitSnap = initialSnap;
+	syncSplitButtonFromJob(state.splitSnap);
+	job.timer = setInterval(() => void pollSplit(job), 500);
+}
+
+/** 统一的可最小化、实时刷新的拆分状态对话框（覆盖运行中/暂停/预算超限/报错/待确认/完成）。 */
+let splitStatusModal = null;
+
+function closeSplitStatusDialog() {
+	if (!splitStatusModal) return;
+	clearSplitActivityHosts();
+	splitStatusModal.overlay.remove();
+	splitStatusModal = null;
+}
+
+function splitStatusTitleOf(snap) {
+	if (!snap || snap.status === "idle") return "问题树拆分状态";
+	if (snap.status === "running") return "正在分析问题树";
+	if (snap.status === "paused") {
+		if (snap.pauseReason === "budget") return "已达本次 token 预算上限";
+		if (snap.pauseReason === "error") return "本批分析出错，已安全暂停";
+		return "问题树拆分已暂停";
+	}
+	if (snap.status === "ready") return "拆分已完成（待确认覆盖）";
+	if (snap.status === "done") return "问题树拆分完成";
+	if (snap.status === "interrupted") return "问题树拆分已中断";
+	if (snap.status === "cancelled") return "拆分已取消";
+	return "问题树拆分状态";
+}
+
+function renderSplitStatusDialog(snap) {
+	if (!splitStatusModal || !snap) return;
+	splitStatusModal.snap = snap;
+	const { titleEl } = splitStatusModal;
+	const titleText = splitStatusTitleOf(snap);
+	titleEl.textContent = titleText;
+
+	const isRunning = snap.status === "running";
+	const isBudget = snap.status === "paused" && snap.pauseReason === "budget";
+	const isError = snap.status === "paused" && snap.pauseReason === "error";
+	const isCancelPause = snap.status === "paused" && !isBudget && !isError;
+	const isReady = snap.status === "ready";
+	const isDone = snap.status === "done";
+
+	const pct = snap.total > 0 ? Math.min(100, Math.round((snap.processed / snap.total) * 100)) : 0;
+	const badgeClass = isRunning
+		? "is-running"
+		: isDone
+			? "is-done"
+			: isReady
+				? "is-ready"
+				: isError || isBudget
+					? "is-warn"
+					: "";
+	const badgeText = isRunning
+		? `运行中 · 已耗时 ${formatDurationSec(snap.elapsedMs)}`
+		: snap.status === "idle"
+			? "空闲 · 无进行中的拆分"
+			: snap.status === "interrupted"
+				? "已中断（服务重启或任务过期）"
+				: isBudget
+					? "预算暂停"
+					: isError
+						? "出错暂停"
+						: isCancelPause
+							? "已暂停"
+							: isReady
+								? "待确认覆盖"
+								: isDone
+									? `已完成 · 总耗时 ${formatDurationSec(snap.elapsedMs)}`
+									: "已取消";
+
+	const phaseLine =
+		snap.liveDetail ||
+		(isRunning
+			? `正在分析第 ${snap.batch || 1}/${snap.batches || 1} 批${snap.currentRange ? `（${snap.currentRange}）` : ""}…`
+			: isDone
+				? `已汇总写入数据库：${snap.trees ?? 0} 个主问题、${snap.subIssues ?? 0} 个子问题`
+				: isReady
+					? `新结果已就绪（${snap.trees ?? 0} 个主问题），确认后覆盖当前 ${snap.existing || "已有"} 个主问题`
+					: snap.status === "idle"
+						? "切换到「历史」可以查看以前的拆分记录与清理状态。"
+						: "");
+
+	const nodes = [
+		h(
+			"div",
+			{ class: "tree-status-top" },
+			h("span", { class: `tree-status-badge ${badgeClass}`, text: badgeText }),
+			h("span", {
+				class: "tree-status-pct",
+				text: `${snap.processed}/${snap.total} 轮（第 ${snap.batch}/${snap.batches} 批）`,
+			}),
+		),
+		h(
+			"div",
+			{ class: `tree-status-bar${isRunning && pct === 0 ? " is-indeterminate" : ""}` },
+			h("div", { class: "tree-status-bar-fill", style: `width:${isRunning && pct === 0 ? 35 : pct}%` }),
+		),
+		phaseLine ? h("p", { class: "tree-status-phase", text: phaseLine }) : null,
+		isError && snap.error ? h("p", { class: "tree-status-error", text: snap.error }) : null,
+		h(
+			"dl",
+			{ class: "tree-quote-grid" },
+			h("dt", { text: "模型 / 模式" }),
+			h("dd", {
+				text: `${snap.model || "—"} · ${snap.mode === "incremental" ? "增量分析" : "全量拆分"}（${snap.batchSize} 轮/批${snap.allowExtraContext ? " · 含额外上下文" : ""}）`,
+			}),
+			h("dt", { text: "当前批次" }),
+			h("dd", {
+				text:
+					isRunning && snap.currentRange
+						? `第 ${snap.batch}/${snap.batches} 批（${snap.currentRange}，第 ${snap.attempt || 1} 次尝试，本批已耗 ${formatDurationSec(snap.batchElapsedMs)}）`
+						: `第 ${snap.batch}/${snap.batches} 批`,
+			}),
+			h("dt", { text: "Token 用量" }),
+			h("dd", {
+				text: `${formatTokenCount(snap.tokensUsed)} / ${formatTokenCount(snap.tokenLimit)}（输入 ${formatTokenCount(snap.tokensIn)} + 输出 ${formatTokenCount(snap.tokensOut)}）· 费用 ${formatUsdCost(snap.cost)}`,
+			}),
+			h("dt", { text: "已识别结构" }),
+			h("dd", {
+				text: `${snap.trees ?? 0} 个主问题 / ${snap.subIssues ?? 0} 个子问题${snap.uncertain ? ` · 待确认 ${snap.uncertain} 轮` : ""}${snap.warnings ? ` · 告警 ${snap.warnings} 条` : ""}`,
+			}),
+		),
+	].filter(Boolean);
+
+	if (Array.isArray(snap.batchStats) && snap.batchStats.length > 0) {
+		nodes.push(
+			h(
+				"div",
+				{ class: "tree-status-log" },
+				h("div", { class: "tree-status-log-head", text: "已完成批次明细" }),
+				...snap.batchStats.map((b) =>
+					h("div", {
+						class: "tree-status-log-row",
+						text: `第 ${b.batchNo} 批（${b.rounds ?? "?"} 轮）：${formatTokenCount((b.tokensIn || 0) + (b.tokensOut || 0))} tokens · ${formatDurationSec(b.durationMs)}${b.extraLookups ? ` · 查阅上下文 ${b.extraLookups} 次` : ""}`,
+					}),
+				),
+			),
+		);
+	}
+
+	if (Array.isArray(snap.warningMessages) && snap.warningMessages.length > 0) {
+		nodes.push(
+			h(
+				"div",
+				{ class: "tree-status-log" },
+				h("div", { class: "tree-status-log-head", text: `最近告警（共 ${snap.warnings} 条）` }),
+				...snap.warningMessages.map((msg) => h("div", { class: "tree-status-log-row", text: msg })),
+			),
+		);
+	}
+
+	let limitInput = null;
+	if (isBudget) {
+		const nextLimit = snap.needLimit || Math.max((snap.tokensUsed || 0) + 20000, Math.ceil((snap.tokenLimit || 20000) * 1.5));
+		limitInput = h("input", {
+			class: "settings-number",
+			type: "number",
+			min: String((snap.tokensUsed || 0) + 1000),
+			step: "2000",
+			value: String(nextLimit),
+			style: "width: 120px",
+		});
+		nodes.push(
+			h(
+				"dl",
+				{ class: "tree-quote-grid" },
+				h("dt", { text: "新累计上限" }),
+				h("dd", {}, h("span", { class: "settings-number-wrap" }, limitInput, h("span", { class: "settings-unit", text: "tokens（总累计）" }))),
+			),
+		);
+	}
+
+	const doContinue = (body) => continueSplitJob(snap.jobId, body);
+
+	const actions = [];
+	if (isRunning) {
+		actions.push(
+			h("button", { class: "kb-btn", type: "button", text: "最小化", onclick: closeSplitStatusDialog }),
+			h("button", { class: "kb-btn", type: "button", text: "暂停", onclick: () => void cancelSplit(false, snap.jobId) }),
+			h("button", { class: "kb-btn is-danger-solid", type: "button", text: "放弃取消", onclick: () => void cancelSplit(true, snap.jobId) }),
+		);
+	} else if (isBudget) {
+		actions.push(
+			h("button", { class: "kb-btn", type: "button", text: "最小化", onclick: closeSplitStatusDialog }),
+			h("button", { class: "kb-btn", type: "button", text: "丢弃草稿", onclick: () => void cancelSplit(true, snap.jobId) }),
+			h("button", {
+				class: "kb-btn is-danger-solid",
+				type: "button",
+				text: "提高上限并继续",
+				onclick: () => void doContinue({ tokenLimit: Math.floor(Number(limitInput?.value)) }),
+			}),
+		);
+	} else if (isError) {
+		actions.push(
+			h("button", { class: "kb-btn", type: "button", text: "最小化", onclick: closeSplitStatusDialog }),
+			h("button", { class: "kb-btn", type: "button", text: "丢弃草稿", onclick: () => void cancelSplit(true, snap.jobId) }),
+			h("button", { class: "kb-btn", type: "button", text: "跳过本批继续", onclick: () => void doContinue({ skipFailedBatch: true }) }),
+			h("button", { class: "kb-btn is-danger-solid", type: "button", text: "重试本批", onclick: () => void doContinue({}) }),
+		);
+	} else if (isCancelPause) {
+		actions.push(
+			h("button", { class: "kb-btn", type: "button", text: "最小化", onclick: closeSplitStatusDialog }),
+			h("button", { class: "kb-btn", type: "button", text: "丢弃草稿", onclick: () => void cancelSplit(true, snap.jobId) }),
+			h("button", { class: "kb-btn is-danger-solid", type: "button", text: "继续拆分", onclick: () => void doContinue({}) }),
+		);
+	} else if (isReady) {
+		actions.push(
+			h("button", { class: "kb-btn", type: "button", text: "最小化", onclick: closeSplitStatusDialog }),
+			h("button", { class: "kb-btn", type: "button", text: "放弃覆盖", onclick: () => void cancelSplit(true, snap.jobId) }),
+			h("button", { class: "kb-btn is-danger-solid", type: "button", text: "确认覆盖", onclick: () => void commitTreeSplit(snap.jobId) }),
+		);
+	} else if (isDone) {
+		actions.push(
+			h("button", { class: "kb-btn", type: "button", text: "关闭", onclick: closeSplitStatusDialog }),
+			h("button", {
+				class: "kb-btn is-danger-solid",
+				type: "button",
+				text: "查看主题视图",
+				onclick: () => {
+					closeSplitStatusDialog();
+					openTopics();
+				},
+			}),
+		);
+	} else {
+		actions.push(h("button", { class: "kb-btn", type: "button", text: "关闭", onclick: closeSplitStatusDialog }));
+	}
+
+	nodes.push(h("div", { class: "tree-confirm-actions" }, ...actions));
+	splitStatusModal.snap = snap;
+	splitStatusModal.currentNodes = nodes;
+	renderSplitStatusBody();
+}
+
+// ---------------------------------------------------------------- 拆分状态面板：进行中 / 历史 / 对话
+
+const EMPTY_SPLIT_SNAP = Object.freeze({
+	jobId: "",
+	status: "idle",
+	stage: "idle",
+	batch: 0,
+	batches: 0,
+	batchSize: 25,
+	processed: 0,
+	total: 0,
+	tokensUsed: 0,
+	tokenLimit: 0,
+	tokensIn: 0,
+	tokensOut: 0,
+	cost: 0,
+	trees: 0,
+	issues: 0,
+	subIssues: 0,
+	uncertain: 0,
+	warnings: 0,
+	warningMessages: [],
+	batchStats: [],
+	elapsedMs: 0,
+	batchElapsedMs: 0,
+	model: "",
+	mode: "full",
+	existing: 0,
+	allowExtraContext: false,
+	thinking: "off",
+	traceSeq: 0,
+	traceRows: 0,
+});
+
+function splitStatusTabNodes() {
+	const active = state.splitStatusTab === "active";
+	const tab = (label, value, selected) =>
+		h("button", {
+			class: `split-status-tab${selected ? " is-active" : ""}`,
+			type: "button",
+			role: "tab",
+			"aria-selected": String(selected),
+			text: label,
+			onclick: () => switchSplitStatusTab(value),
+		});
+	return h("div", { class: "split-status-tabs", role: "tablist" }, tab("进行中", "active", active), tab("历史", "history", !active));
+}
+
+function switchSplitStatusTab(tab) {
+	if (state.splitStatusTab === tab) return;
+	state.splitStatusTab = tab;
+	state.splitHistoryJobId = null;
+	if (tab === "history") void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+	renderSplitStatusBody();
+}
+
+function renderSplitStatusBody() {
+	if (!splitStatusModal) return;
+	const snap = splitStatusModal.snap;
+	const parts = [splitStatusTabNodes()];
+	if (state.splitStatusTab === "active") {
+		parts.push(...(splitStatusModal.currentNodes ?? []));
+		const hasTrace = state.splitTraceJobId === snap?.jobId && state.splitTrace.length > 0;
+		if (snap?.jobId && (hasTrace || ["running", "paused", "ready"].includes(snap.status))) {
+			parts.push(splitTraceSectionNodes(snap.jobId, snap));
+			if (!state.splitTraceLoading && state.splitTraceJobId !== snap.jobId) {
+				void loadSplitTrace(snap.jobId, { reset: true }).then(() => renderSplitStatusBody());
+			}
+		}
+	} else {
+		parts.push(...splitStatusHistoryNodes());
+	}
+	splitStatusModal.bodyEl.replaceChildren(...parts);
+}
+
+function splitWhenText(iso) {
+	const ms = Date.parse(String(iso ?? ""));
+	if (!Number.isFinite(ms)) return "—";
+	const date = new Date(ms);
+	const pad = (value) => String(value).padStart(2, "0");
+	return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function splitTraceFacts(payload) {
+	const parts = [];
+	const tokens = (Number(payload?.tokensIn) || 0) + (Number(payload?.tokensOut) || 0);
+	if (tokens > 0) parts.push(`${formatTokenCount(tokens)} tokens`);
+	if (payload?.durationMs) parts.push(formatDurationSec(payload.durationMs));
+	if (payload?.extraLookups) parts.push(`查阅 ${payload.extraLookups} 次`);
+	return parts.join(" · ");
+}
+
+/** 把临时对话 payload 转成 chat-activity 的 Step/Words 形状（与对话窗口同一套组件）。 */
+function splitTraceEntries(payload, key) {
+	const entries = [];
+	const thinking = String(payload?.thinking ?? "");
+	if (thinking.trim()) {
+		entries.push({ kind: "thought", id: `${key}-thought`, text: thinking, live: payload?.status === "running" });
+	}
+	for (const [index, tool] of (Array.isArray(payload?.tools) ? payload.tools : []).entries()) {
+		entries.push({
+			kind: "call",
+			id: `${key}-tool-${index}`,
+			name: tool?.name ?? "tool",
+			status: tool?.phase === "end" ? (tool?.isError ? "error" : "done") : "running",
+			isError: tool?.isError === true,
+			argsPreview: tool?.argsPreview,
+			resultPreview: tool?.resultPreview,
+		});
+	}
+	return entries;
+}
+
+/** 单独挂一个 preact 活动块（不共用 chat.js 的 host 池；按签名复用以免 500ms 轮询重建泄漏）。 */
+const splitActivityHosts = new Map();
+
+function splitActivityNode(entries, key, working, jobId) {
+	const cacheKey = `${jobId}:${key}`;
+	const expanded = state.splitTraceOpen.has(`act-${key}`);
+	const signature = JSON.stringify({ entries, working, expanded });
+	const cached = splitActivityHosts.get(cacheKey);
+	if (cached?.signature === signature) return cached.host;
+	const host = document.createElement("div");
+	host.className = "chat-activity-host split-trace-activity";
+	preactRender(
+		preactH(ActivityBlock, {
+			entries,
+			working,
+			expanded,
+			expandedSteps: state.splitTraceSteps,
+			onToggleBlock: () => {
+				const actKey = `act-${key}`;
+				if (state.splitTraceOpen.has(actKey)) state.splitTraceOpen.delete(actKey);
+				else state.splitTraceOpen.add(actKey);
+				renderSplitStatusBody();
+			},
+			onToggleStep: (id) => {
+				if (state.splitTraceSteps.has(id)) state.splitTraceSteps.delete(id);
+				else state.splitTraceSteps.add(id);
+				renderSplitStatusBody();
+			},
+		}),
+		host,
+	);
+	splitActivityHosts.set(cacheKey, { host, signature });
+	return host;
+}
+
+function clearSplitActivityHosts() {
+	for (const { host } of splitActivityHosts.values()) preactRender(null, host);
+	splitActivityHosts.clear();
+}
+
+function splitTraceCard(row, jobId) {
+	const payload = row.payload ?? {};
+	const key = `split-${jobId}-${row.seq}`;
+	const cardOpen = state.splitTraceOpen.has(`card-${key}`) || payload.status === "running";
+	const statusText = payload.status === "done" ? "完成" : payload.status === "error" ? "出错" : "进行中";
+	const card = h("div", { class: `split-trace-card is-${payload.status ?? "running"}` });
+	card.append(
+		h(
+			"button",
+			{
+				class: "split-trace-head",
+				type: "button",
+				"aria-expanded": String(cardOpen),
+				onclick: () => {
+					const cardKey = `card-${key}`;
+					if (state.splitTraceOpen.has(cardKey)) state.splitTraceOpen.delete(cardKey);
+					else state.splitTraceOpen.add(cardKey);
+					renderSplitStatusBody();
+				},
+			},
+			h("span", { class: `split-trace-badge is-${payload.status ?? "running"}`, text: statusText }),
+			h("span", {
+				class: "split-trace-name",
+				text: `第 ${row.batchNo} 批${payload.attempt > 1 ? `（第 ${payload.attempt} 次尝试）` : ""}${payload.range ? ` · ${payload.range}` : ""}`,
+			}),
+			h("span", { class: "split-trace-facts", text: splitTraceFacts(payload) }),
+		),
+	);
+	if (!cardOpen) return card;
+	if (payload.inputChars) {
+		card.append(
+			h(
+				"details",
+				{ class: "split-trace-input" },
+				h("summary", { text: `本批上下文 · ${formatChars(payload.inputChars)} 字符 · ${payload.rounds ?? "?"} 轮` }),
+				h("pre", { text: String(payload.inputPreview ?? "") }),
+			),
+		);
+	}
+	const entries = splitTraceEntries(payload, key);
+	if (entries.length) card.append(splitActivityNode(entries, key, payload.status === "running", jobId));
+	const text = String(payload.text ?? "");
+	const textOpen = state.splitTraceTextOpen.has(key);
+	const output = h("div", { class: "split-trace-output" });
+	output.append(h("div", { class: "split-trace-output-head", text: "模型输出" }));
+	output.append(
+		h("pre", {
+			class: "split-trace-output-text",
+			text: text ? (textOpen || text.length <= 1500 ? text : `${text.slice(0, 1500)}…`) : "（无可见文本）",
+		}),
+	);
+	if (text.length > 1500) {
+		output.append(
+			h("button", {
+				class: "split-trace-more",
+				type: "button",
+				text: textOpen ? "收起" : `展开全部（${formatChars(text.length)}）`,
+				onclick: () => {
+					if (textOpen) state.splitTraceTextOpen.delete(key);
+					else state.splitTraceTextOpen.add(key);
+					renderSplitStatusBody();
+				},
+			}),
+		);
+	}
+	card.append(output);
+	if (payload.error) card.append(h("div", { class: "split-trace-error", text: String(payload.error) }));
+	return card;
+}
+
+function splitTraceSectionNodes(jobId, snap = null) {
+	const rows = state.splitTraceJobId === jobId ? state.splitTrace : [];
+	const thinkingLabel = snap?.thinking && snap.thinking !== "off" ? `思考 ${snap.thinking}` : "未开思考";
+	const wrap = h(
+		"div",
+		{ class: "split-trace" },
+		h(
+			"div",
+			{ class: "split-trace-title" },
+			h("span", { text: "对话" }),
+			h("span", { class: "split-trace-sub", text: rows.length ? `${rows.length} 批 · ${thinkingLabel}` : thinkingLabel }),
+			h("button", {
+				class: "split-trace-refresh",
+				type: "button",
+				text: "刷新",
+				onclick: () => void loadSplitTrace(jobId, { reset: true }).then(() => renderSplitStatusBody()),
+			}),
+		),
+	);
+	if (!rows.length) {
+		wrap.append(
+			h("div", {
+				class: "split-trace-empty",
+				text: state.splitTraceLoading ? "正在读取对话…" : "暂无对话记录（本批开始后出现；覆盖或丢弃后会清理）",
+			}),
+		);
+		return wrap;
+	}
+	for (const row of rows) wrap.append(splitTraceCard(row, jobId));
+	return wrap;
+}
+
+const SPLIT_STATUS_LABEL = {
+	running: "运行中",
+	paused: "已暂停",
+	ready: "待确认",
+	done: "已完成",
+	cancelled: "已取消",
+	interrupted: "已中断",
+};
+
+function splitHistoryRow(job) {
+	const tokens = (Number(job.tokensIn) || 0) + (Number(job.tokensOut) || 0);
+	return h(
+		"button",
+		{
+			class: "split-history-row",
+			type: "button",
+			onclick: () => {
+				state.splitHistoryJobId = job.jobId;
+				void loadSplitTrace(job.jobId, { reset: true }).then(() => renderSplitStatusBody());
+			},
+		},
+		h("span", { class: `split-history-badge is-${job.status}`, text: SPLIT_STATUS_LABEL[job.status] ?? job.status }),
+		h("span", { class: "split-history-main", text: `${splitWhenText(job.startedAt)} · ${job.model || "—"}` }),
+		h("span", {
+			class: "split-history-facts",
+			text: `${job.processed}/${job.total} 轮 · ${job.trees} 主问题 · ${formatTokenCount(tokens)} tokens${job.traceCount ? ` · 对话 ${job.traceCount} 批` : " · 对话已清理"}`,
+		}),
+	);
+}
+
+function splitHistoryDetailNodes() {
+	const job = state.splitHistory.find((item) => item.jobId === state.splitHistoryJobId);
+	const nodes = [
+		h("button", {
+			class: "split-history-back",
+			type: "button",
+			text: "← 返回历史",
+			onclick: () => {
+				state.splitHistoryJobId = null;
+				renderSplitStatusBody();
+			},
+		}),
+	];
+	if (!job) {
+		nodes.push(h("div", { class: "split-trace-empty", text: "历史任务不存在（可能已被清理）" }));
+		return nodes;
+	}
+	nodes.push(
+		h(
+			"div",
+			{ class: "split-history-detail" },
+			h("div", {
+				class: "split-history-title",
+				text: `${SPLIT_STATUS_LABEL[job.status] ?? job.status} · ${splitWhenText(job.startedAt)} · ${job.model || "—"}`,
+			}),
+			h(
+				"dl",
+				{ class: "tree-quote-grid" },
+				h("dt", { text: "模式 / 进度" }),
+				h("dd", { text: `${job.mode === "incremental" ? "增量分析" : "全量拆分"} · ${job.processed}/${job.total} 轮 · ${job.batches} 批` }),
+				h("dt", { text: "Token 用量" }),
+				h("dd", { text: `${formatTokenCount((job.tokensIn || 0) + (job.tokensOut || 0))}（输入 ${formatTokenCount(job.tokensIn)} + 输出 ${formatTokenCount(job.tokensOut)}）· 费用 ${formatUsdCost(job.cost)}` }),
+				h("dt", { text: "结果" }),
+				h("dd", { text: `${job.trees} 个主问题 / ${job.issues} 个问题节点` }),
+				job.error ? h("dt", { text: "错误" }) : null,
+				job.error ? h("dd", { class: "split-history-error", text: job.error }) : null,
+			),
+		),
+	);
+	nodes.push(
+		job.traceCount
+			? splitTraceSectionNodes(job.jobId)
+			: h("div", { class: "split-trace-empty", text: "临时对话已在覆盖或丢弃时清理，仅保留任务摘要。" }),
+	);
+	return nodes;
+}
+
+function splitStatusHistoryNodes() {
+	if (state.splitHistoryJobId) return splitHistoryDetailNodes();
+	const wrap = h(
+		"div",
+		{ class: "split-history" },
+		h(
+			"div",
+			{ class: "split-trace-title" },
+			h("span", { text: "历史拆分" }),
+			h("span", { class: "split-trace-sub", text: state.splitHistory.length ? `${state.splitHistory.length} 条` : "" }),
+			h("button", {
+				class: "split-trace-refresh",
+				type: "button",
+				text: "刷新",
+				onclick: () => void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody()),
+			}),
+		),
+	);
+	if (state.splitHistoryError) wrap.append(h("div", { class: "split-trace-error", text: state.splitHistoryError }));
+	if (!state.splitHistory.length) wrap.append(h("div", { class: "split-trace-empty", text: "当前会话还没有拆分历史。" }));
+	else for (const job of state.splitHistory) wrap.append(splitHistoryRow(job));
+	return [wrap];
+}
+
+/** 清掉临时对话缓存（覆盖/丢弃后本地不再保留对话）。 */
+function resetSplitTraceCache() {
+	clearSplitActivityHosts();
+	state.splitTrace = [];
+	state.splitTraceJobId = null;
+	state.splitTraceSeq = 0;
+	state.splitTraceOpen = new Set();
+	state.splitTraceSteps = new Set();
+	state.splitTraceTextOpen = new Set();
+}
+
+/** 拉取拆分临时对话；运行中按最后几行增量覆盖（同一行会持续更新）。 */
+async function loadSplitTrace(jobId, { reset = false } = {}) {
+	if (!jobId) return;
+	if (reset || state.splitTraceJobId !== jobId) {
+		state.splitTraceJobId = jobId;
+		state.splitTrace = [];
+		state.splitTraceSeq = 0;
+	}
+	state.splitTraceLoading = true;
+	try {
+		const after = reset ? 0 : Math.max(0, state.splitTraceSeq - 3);
+		const res = await fetch(`/api/trees/split/trace?job=${encodeURIComponent(jobId)}&after=${after}`);
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		if (state.splitTraceJobId !== jobId) return;
+		const entries = Array.isArray(data.entries) ? data.entries : [];
+		if (entries.length) {
+			const merged = new Map(state.splitTrace.map((row) => [row.seq, row]));
+			for (const entry of entries) merged.set(entry.seq, entry);
+			state.splitTrace = [...merged.values()].sort((a, b) => a.seq - b.seq);
+			state.splitTraceSeq = Math.max(state.splitTraceSeq, Number(data.lastSeq) || 0);
+		}
+	} catch (err) {
+		state.splitHistoryError = err.message;
+	} finally {
+		state.splitTraceLoading = false;
+	}
+}
+
+async function loadSplitHistory({ force = false } = {}) {
+	if (!state.selectedId) {
+		state.splitHistory = [];
+		return;
+	}
+	if (!force && state.splitHistoryAt && Date.now() - state.splitHistoryAt < 5000) return;
+	try {
+		const params = new URLSearchParams({ source: state.source, session: state.selectedId, limit: "30" });
+		const res = await fetch(`/api/trees/split/history?${params}`);
+		const data = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+		state.splitHistory = Array.isArray(data.jobs) ? data.jobs : [];
+		state.splitHistoryError = "";
+	} catch (err) {
+		state.splitHistory = [];
+		state.splitHistoryError = err.message;
+	}
+	state.splitHistoryAt = Date.now();
+}
+
+function openSplitStatusDialog(snap) {
+	const current = snap ?? EMPTY_SPLIT_SNAP;
+	// 活跃任务自动开框时总回到「进行中」，不继承上次停留的历史详情
+	if (!splitStatusModal && ["running", "paused", "ready"].includes(current.status) && !state.splitHistoryJobId) {
+		state.splitStatusTab = "active";
+	}
+	if (splitStatusModal) {
+		renderSplitStatusDialog(current);
+		return;
+	}
+	const titleEl = h("span", { class: "settings-title", text: splitStatusTitleOf(current) });
+	const bodyEl = h("div", { class: "settings-body" });
+	const overlay = h(
+		"div",
+		{ class: "settings-overlay tree-status-modal" },
+		h(
+			"article",
+			{ class: "settings-dialog", role: "dialog", "aria-modal": "true", "aria-label": "问题树拆分状态" },
+			h(
+				"header",
+				{ class: "settings-head" },
+				titleEl,
+				h("button", {
+					class: "dv-tool-btn",
+					type: "button",
+					title: "最小化（后台继续运行，点击工具栏拆分按钮可再次打开）",
+					"aria-label": "关闭状态框",
+					text: "✕",
+					onclick: closeSplitStatusDialog,
+				}),
+			),
+			bodyEl,
+		),
+	);
+	overlay.addEventListener("pointerdown", (event) => {
+		if (event.target === overlay) closeSplitStatusDialog();
+	});
+	document.body.append(overlay);
+	splitStatusModal = { overlay, titleEl, bodyEl, snap: current, currentNodes: [] };
+	renderSplitStatusDialog(current);
+	if (!current.jobId) void loadSplitHistory({ force: true }).then(() => renderSplitStatusBody());
+}
+
+/** 兼容入口：暂停弹窗统一复用可最小化、实时更新的状态框。 */
+function openSplitPauseDialog(snap) {
+	openSplitStatusDialog(snap);
+}
+
+/** 报价确认弹窗：展示模型、模式（增量/全量）、每批轮数、token 上限与额外上下文授权开关。 */
+function openSplitQuoteDialog(initialQuote) {
+	document.querySelector(".tree-quote-modal")?.remove();
+	let quote = initialQuote;
+	let mode = initialQuote.mode;
+	let batchSize = initialQuote.batchSize;
+	let allowExtraContext = Boolean(initialQuote.allowExtraContext);
+	let tokenLimit = initialQuote.suggestLimit || 20000;
+
+	const close = () => overlay.remove();
+	const bodyEl = h("div", { class: "settings-body" });
+	const overlay = h(
+		"div",
+		{ class: "settings-overlay tree-quote-modal" },
+		h(
+			"article",
+			{ class: "settings-dialog", role: "dialog", "aria-modal": "true", "aria-label": "确认问题树拆分报价" },
+			h(
+				"header",
+				{ class: "settings-head" },
+				h("span", { class: "settings-title", text: "确认问题树拆分" }),
+				h("button", { class: "dv-tool-btn", type: "button", title: "关闭", "aria-label": "关闭", text: "✕", onclick: close }),
+			),
+			bodyEl,
+		),
+	);
+
+	const refreshQuote = async () => {
+		try {
+			const params = new URLSearchParams({
+				source: state.source,
+				session: state.selectedId,
+				mode,
+				batchSize: String(batchSize),
+				allowExtraContext: allowExtraContext ? "1" : "0",
+			});
+			const res = await fetch(`/api/trees/quote?${params}`);
+			const next = await res.json().catch(() => null);
+			if (res.ok && next) {
+				quote = next;
+				tokenLimit = next.suggestLimit || tokenLimit;
+				renderBody();
+			}
+		} catch {
+			/* 保持现有显示 */
+		}
+	};
+
+	const renderBody = () => {
+		const provider = (quote.model || "").split("/")[0] || "外部模型";
+		const limitInput = h("input", {
+			class: "settings-number",
+			type: "number",
+			min: "1000",
+			step: "1000",
+			value: String(tokenLimit),
+			style: "width: 110px",
+			oninput: (e) => {
+				tokenLimit = Number(e.target.value) || tokenLimit;
+			},
+		});
+		const batchInput = h("input", {
+			class: "settings-number",
+			type: "number",
+			min: "5",
+			max: "100",
+			step: "5",
+			value: String(batchSize),
+			onchange: (e) => {
+				batchSize = Math.min(100, Math.max(5, Math.round(Number(e.target.value) || 25)));
+				void refreshQuote();
+			},
+		});
+		const extraCheck = h("input", {
+			type: "checkbox",
+			checked: allowExtraContext,
+			onchange: (e) => {
+				allowExtraContext = e.target.checked;
+				void refreshQuote();
+			},
+		});
+
+		const nodes = [];
+		if (quote.canIncremental) {
+			nodes.push(
+				h(
+					"div",
+					{ class: "tree-quote-modes" },
+					h("button", {
+						class: `tree-quote-mode${mode === "incremental" ? " is-active" : ""}`,
+						type: "button",
+						text: `增量分析新增 ${quote.incrementalRounds} 轮（推荐）`,
+						onclick: () => {
+							mode = "incremental";
+							void refreshQuote();
+						},
+					}),
+					h("button", {
+						class: `tree-quote-mode${mode === "full" ? " is-active" : ""}`,
+						type: "button",
+						text: `全量重新拆分（共 ${quote.totalRounds} 轮）`,
+						onclick: () => {
+							mode = "full";
+							void refreshQuote();
+						},
+					}),
+				),
+			);
+		}
+
+		nodes.push(
+			h(
+				"dl",
+				{ class: "tree-quote-grid" },
+				h("dt", { text: "拆分模型" }),
+				h("dd", { text: quote.model }),
+				h("dt", { text: "待分析轮次" }),
+				h("dd", { text: `${quote.rounds} 轮（预计 ${quote.batches} 批）` }),
+				h("dt", { text: "模型思考" }),
+				h("dd", { text: quote.thinking && quote.thinking !== "off" ? `${quote.thinking}（会略增 token 与耗时）` : "关闭（可在设置里开启，查看折叠思考）" }),
+				h("dt", { text: "每次分析轮数" }),
+				h("dd", {}, h("span", { class: "settings-number-wrap" }, batchInput, h("span", { class: "settings-unit", text: "轮/批" }))),
+				h("dt", { text: "预计消耗" }),
+				h("dd", { text: `约 ${formatTokenCount(quote.estTokens)} tokens（预计费用：${formatUsdCost(quote.estCost)}）` }),
+				h("dt", { text: "累计 token 上限" }),
+				h("dd", {}, h("span", { class: "settings-number-wrap" }, limitInput, h("span", { class: "settings-unit", text: "tokens（默认含 30% 缓冲）" }))),
+			),
+			h(
+				"label",
+				{ class: "tree-quote-extra" },
+				extraCheck,
+				h("span", {
+					text: "允许模型在指代不明时只读查阅本会话的 AI 回答与工具摘要（每批最多 2 次；将扩大发送范围并略增 token 消耗）",
+				}),
+			),
+			h("p", {
+				class: "tree-quote-note",
+				text: `隐私与预算说明：将把本会话 ${quote.rounds} 条用户提问${allowExtraContext ? "（及按需查阅的 AI 回答/工具摘要）" : ""}发送给 ${provider}；每批调用前检查 token 累计上限，单批实际用量可能略超预估。`,
+			}),
+			h(
+				"div",
+				{ class: "tree-confirm-actions" },
+				h("button", { class: "kb-btn", type: "button", text: "取消", onclick: close }),
+				h("button", {
+					class: "kb-btn is-danger-solid",
+					type: "button",
+					text: "开始拆分",
+					onclick: async () => {
+						const approvedLimit = Math.floor(Number(limitInput.value));
+						if (!Number.isFinite(approvedLimit) || approvedLimit <= 0) {
+							setSync("请输入有效的 token 上限", "warn");
+							return;
+						}
+						close();
+						await launchSplitJob({ mode, batchSize, allowExtraContext, tokenLimit: approvedLimit, model: quote.model });
+					},
+				}),
+			),
+		);
+		bodyEl.replaceChildren(...nodes);
+	};
+
+	renderBody();
+	overlay.addEventListener("pointerdown", (event) => {
+		if (event.target === overlay) close();
+	});
+	document.body.append(overlay);
+}
+
+async function launchSplitJob({ mode, batchSize, allowExtraContext, tokenLimit, model }) {
 	if (!state.selectedId) return;
-	await loadTrees();
-	// 已有主题时不再预先确认：先算完，再弹窗问「是否覆盖」
 	if (state.pendingSplit) closeTreeConfirm(true);
 	stopSplitPolling();
 	setSplitButton("拆分中", { busy: true });
@@ -1385,16 +2446,63 @@ async function startSplit() {
 		const res = await fetch("/api/trees/split", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ source: state.source, sessionId: state.selectedId }),
+			body: JSON.stringify({
+				source: state.source,
+				sessionId: state.selectedId,
+				mode,
+				batchSize,
+				allowExtraContext,
+				tokenLimit,
+				model,
+				thinking: globalPrefs.treeSplitThinking ?? "off",
+			}),
 		});
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-		const job = { id: data.jobId, timer: null };
-		state.splitJob = job;
-		job.timer = setInterval(() => void pollSplit(job), 400);
+		attachSplitPolling(data.jobId, data);
+		openSplitStatusDialog(data);
 	} catch (err) {
 		setSplitButton("拆分");
 		setSync(`拆分失败：${err.message}`, "err");
+	}
+}
+
+async function startSplit() {
+	if (!state.selectedId) return;
+	if (state.splitJob) {
+		// 正在运行：单击工具栏按钮打开/恢复实时状态对话框（不再直接取消）
+		if (state.splitSnap) openSplitStatusDialog(state.splitSnap);
+		void pollSplit(state.splitJob);
+		return;
+	}
+	await loadTrees(true);
+	if (state.treesActiveJob?.status === "running") {
+		attachSplitPolling(state.treesActiveJob.jobId, state.treesActiveJob);
+		openSplitStatusDialog(state.treesActiveJob);
+		return;
+	}
+	if (state.treesActiveJob?.status === "paused" || state.treesActiveJob?.status === "ready") {
+		state.splitSnap = state.treesActiveJob;
+		openSplitStatusDialog(state.treesActiveJob);
+		return;
+	}
+	try {
+		const params = new URLSearchParams({ source: state.source, session: state.selectedId });
+		const res = await fetch(`/api/trees/quote?${params}`);
+		const quote = await res.json().catch(() => null);
+		if (!res.ok) throw new Error(quote?.error ?? `HTTP ${res.status}`);
+		if (quote.modelMissing) {
+			setAppSettingsOpen(true);
+			setSync("请先在设置中选择拆分模型", "warn");
+			return;
+		}
+		if (!quote.rounds && !quote.totalRounds) {
+			setSync("当前会话没有可分析的用户提问", "warn");
+			return;
+		}
+		openSplitQuoteDialog(quote);
+	} catch (err) {
+		setSync(`获取拆分报价失败：${err.message}`, "err");
 	}
 }
 
@@ -1404,29 +2512,40 @@ async function pollSplit(job) {
 		const res = await fetch(`/api/trees/split?job=${encodeURIComponent(job.id)}`);
 		const data = await res.json().catch(() => null);
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-		if (data.status === "running") return;
+		state.splitSnap = data;
+		if (data.status === "running") {
+			syncSplitButtonFromJob(data);
+			if (splitStatusModal) {
+				renderSplitStatusDialog(data);
+				if (state.splitStatusTab === "active" && !state.splitTraceLoading) {
+					void loadSplitTrace(data.jobId).then(() => renderSplitStatusBody());
+				}
+			}
+			return;
+		}
 		stopSplitPolling();
 		state.splitJob = null;
-		if (data.status === "ready") {
-			// 已有主题：先算完不落库，弹窗确认覆盖
-			setSplitButton("拆分");
-			openTreeConfirm({ jobId: job.id, trees: data.trees ?? 0, existing: data.existing ?? 0 });
+		if (data.status === "done") resetSplitTraceCache();
+		await loadTrees(true);
+		syncSplitButtonFromJob(state.treesActiveJob);
+		if (state.treeOverview) renderMain();
+		if (data.status === "paused" || data.status === "ready") {
+			// 需要人工处理（预算超限/报错/确认覆盖）：若已最小化则自动弹出，已打开则原地更新
+			openSplitStatusDialog(data);
 			return;
 		}
 		if (data.status === "done") {
-			await loadTrees(true);
-			setSplitButton("拆分");
-			if (state.treeOverview) renderMain();
-			setSync(`已拆出 ${data.trees ?? state.trees.length} 棵主题树`, "ok");
+			if (splitStatusModal) renderSplitStatusDialog(data);
+			setSync(`已整理出 ${data.trees ?? state.trees.length} 个主问题（消耗 ${formatTokenCount(data.tokensUsed)} tokens）`, "ok");
 			return;
 		}
-		setSplitButton("拆分");
+		if (splitStatusModal) renderSplitStatusDialog(data);
 		if (data.status === "cancelled") setSync("已取消拆分", "warn");
 		else setSync(`拆分失败：${data.error ?? data.status}`, "err");
 	} catch (err) {
 		stopSplitPolling();
 		state.splitJob = null;
-		setSplitButton("拆分");
+		syncSplitButtonFromJob(null);
 		setSync(`拆分状态丢失：${err.message}`, "warn");
 	}
 }
@@ -1754,171 +2873,94 @@ function renderEvent(ev, terms = [], cropped = false) {
 	);
 }
 
-/** 主题图：一棵树一条泳道，节点＝轮次；分支按颜色区分，可高亮整条分支。 */
-const TREE_STEP = 16; // 每轮横向像素
-const TREE_LANE_H = 17;
-const TREE_ARC_H = 10;
-const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
-
-/**
- * 计算主题图的分支层与颜色归属（渲染和「点分支看范围」共用同一套规则）。
- * 规则：单链分支沿用父层；同一父节点下出现多个 branch 子节点时才拆新层，
- * 并列兄弟按顺序紧挨着排。
- */
-function treeBranchLayout(tree) {
-	const nodes = tree.nodes ?? [];
-	const byKey = new Map(nodes.map((node) => [node.key, node]));
-	const ordered = [...nodes].sort((a, b) => a.qIndex - b.qIndex);
-	const branchChildren = new Map();
-	for (const node of ordered) {
-		if (node.kind !== "branch" || !node.parent) continue;
-		if (!branchChildren.has(node.parent)) branchChildren.set(node.parent, []);
-		branchChildren.get(node.parent).push(node.key);
-	}
-	const lanes = [null]; // 第 0 层是主线，其余每项是一条侧枝的根
-	const colorRoot = new Map();
-	for (const node of ordered) {
-		const parent = node.parent ? byKey.get(node.parent) : null;
-		const parentBranch = parent ? colorRoot.get(parent.key) ?? null : null;
-		if (node.kind !== "branch") {
-			colorRoot.set(node.key, parentBranch);
-			continue;
-		}
-		const siblings = node.parent ? branchChildren.get(node.parent) ?? [] : [];
-		if (siblings[0] === node.key && parentBranch) {
-			colorRoot.set(node.key, parentBranch);
-			continue;
-		}
-		colorRoot.set(node.key, node.key);
-		const previous = siblings[siblings.indexOf(node.key) - 1];
-		const previousRoot = previous ? colorRoot.get(previous) ?? null : null;
-		const insertAt = previousRoot ? lanes.indexOf(previousRoot) + 1 : parentBranch ? lanes.indexOf(parentBranch) + 1 : 1;
-		lanes.splice(Math.max(1, insertAt), 0, node.key);
-	}
-	return { nodes, byKey, ordered, colorRoot, colorRoots: lanes.slice(1) };
-}
-
+/** 问题树主题图：每条泳道一棵根问题，主线=根问题，彩色侧枝层=子问题，零转换直接渲染。 */
 function treeCanvas(tree) {
 	const NS = "http://www.w3.org/2000/svg";
-	const { nodes, byKey, ordered, colorRoot, colorRoots } = treeBranchLayout(tree);
-	const childrenOf = new Map();
-	for (const node of nodes) {
-		if (!node.parent) continue;
-		if (!childrenOf.has(node.parent)) childrenOf.set(node.parent, []);
-		childrenOf.get(node.parent).push(node.key);
-	}
+	const layout = layoutProblemTree(tree);
+	const subCount = Math.max(0, layout.issues.length - 1);
 
-	const laneOfRoot = new Map(colorRoots.map((root, index) => [root, index + 1]));
-	const colorOf = new Map(colorRoots.map((root, index) => [root, BRANCH_COLORS[index % BRANCH_COLORS.length]]));
-	const roots = colorRoots;
-	const laneOf = (node) => {
-		const root = colorRoot.get(node.key);
-		return root ? laneOfRoot.get(root) ?? 1 : 0;
-	};
-	const colorFor = (node) => {
-		const root = colorRoot.get(node.key);
-		return root ? colorOf.get(root) ?? null : null;
-	};
-
-	const laneOrder = new Map();
-	for (const node of ordered) {
-		const lane = laneOf(node);
-		if (!laneOrder.has(lane)) laneOrder.set(lane, []);
-		laneOrder.get(lane).push(node.key);
-	}
-	const laneIndex = new Map();
-	for (const keys of laneOrder.values()) keys.forEach((key, index) => laneIndex.set(key, index));
-
-	const maxQ = Math.max(0, ...nodes.map((node) => node.qIndex));
-	const laneCount = Math.max(1, roots.length + 1);
-	const W = 28 + (maxQ + 1) * TREE_STEP;
-	const H = 20 + laneCount * TREE_LANE_H;
-	const x = (qIndex) => 14 + qIndex * TREE_STEP;
-	const y = (lane) => 12 + lane * TREE_LANE_H;
 	const svg = document.createElementNS(NS, "svg");
-	svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-	svg.setAttribute("width", String(W));
-	svg.setAttribute("height", String(H));
+	svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
+	svg.setAttribute("width", String(layout.width));
+	svg.setAttribute("height", String(layout.height));
 	svg.setAttribute("class", "tree-canvas");
 	svg.setAttribute("role", "group");
-	svg.setAttribute("aria-label", `${tree.title}（${nodes.length} 轮，${colorRoots.length} 条分支）`);
+	svg.setAttribute("aria-label", `${tree.title}（${layout.nodes.length} 轮，${subCount} 个子问题）`);
 	svg.dataset.tree = tree.id;
-	svg._childrenOf = childrenOf;
+	svg._childrenOf = layout.childrenOf;
+	svg._descendantsOf = layout.descendantsOfIssue;
 
-	for (const node of ordered) {
-		const parent = node.parent ? byKey.get(node.parent) : null;
-		if (!parent) continue;
+	// 总括型根问题（无直接轮次）：在 Lane 0 画虚线导轨承接所有子问题
+	if (layout.guideRail) {
+		const rail = document.createElementNS(NS, "path");
+		rail.setAttribute("d", `M${layout.guideRail.x1} ${layout.guideRail.y}H${layout.guideRail.x2}`);
+		rail.setAttribute("class", "tree-edge is-guide");
+		rail.dataset.issue = layout.rootId;
+		svg.append(rail);
+	}
+
+	for (const edge of layout.edges) {
 		const path = document.createElementNS(NS, "path");
-		const x1 = x(parent.qIndex);
-		const y1 = y(laneOf(parent));
-		const x2 = x(node.qIndex);
-		const y2 = y(laneOf(node));
-		const edgeType = classifyTreeEdge({
-			y1,
-			y2,
-			parentIndex: laneIndex.get(parent.key) ?? null,
-			nodeIndex: laneIndex.get(node.key) ?? null,
-		});
-		let edgeClass = "tree-edge is-branch";
-		if (edgeType === "skip") {
-			// 平级/跨节点回接：从层上方绕过去，虚线，避免与直线混成一条链
-			const lift = 7;
-			path.setAttribute("d", `M${x1} ${y1}C${x1} ${y1 - lift} ${x2} ${y2 - lift} ${x2} ${y2}`);
-			edgeClass = "tree-edge is-skip";
-		} else if (edgeType === "trunk") {
-			path.setAttribute("d", `M${x1} ${y1}L${x2} ${y2}`);
-			edgeClass = "tree-edge is-trunk";
+		if (edge.type === "trunk") {
+			path.setAttribute("d", `M${edge.x1} ${edge.y1}L${edge.x2} ${edge.y2}`);
+			path.setAttribute("class", "tree-edge is-trunk");
 		} else {
-			// 分支边：从父节点处垂直下/上到侧枝层，再横向走到分支节点，避免 S 曲线看着像从中间某轮长出来
-			const dy = y2 - y1;
-			const sign = Math.sign(dy);
-			const radius = Math.min(6, Math.abs(dy) / 2, Math.abs(x2 - x1) / 2);
-			const hx = x1 + Math.sign(x2 - x1) * radius;
-			path.setAttribute(
-				"d",
-				`M${x1} ${y1}V${y2 - sign * radius}Q${x1} ${y2} ${hx} ${y2}H${x2}`,
-			);
+			// 分支边：从父问题锚点垂直下到子问题层，再横向走到子问题首轮
+			const dy = edge.y2 - edge.y1;
+			const dx = edge.x2 - edge.x1;
+			if (Math.abs(dx) < 1) {
+				path.setAttribute("d", `M${edge.x1} ${edge.y1}V${edge.y2}`);
+			} else {
+				const sign = Math.sign(dy);
+				const radius = Math.min(6, Math.abs(dy) / 2, Math.abs(dx) / 2);
+				const hx = edge.x1 + Math.sign(dx) * radius;
+				path.setAttribute("d", `M${edge.x1} ${edge.y1}V${edge.y2 - sign * radius}Q${edge.x1} ${edge.y2} ${hx} ${edge.y2}H${edge.x2}`);
+			}
+			path.setAttribute("class", "tree-edge is-branch");
 		}
-		path.setAttribute("class", edgeClass);
-		path.dataset.to = node.key;
-		path.dataset.from = parent.key;
-		path.dataset.branchRoot = colorRoot.get(node.key) ?? "";
-		const color = colorFor(node);
-		if (color) path.style.stroke = color;
+		path.dataset.to = edge.toKey;
+		path.dataset.from = edge.fromKey;
+		path.dataset.issue = edge.issueId;
+		if (edge.color) path.style.stroke = edge.color;
 		svg.append(path);
 	}
 
-	// 主线节点先画（层级低），分支节点后画
-	for (const node of ordered) {
+	for (const node of layout.nodes) {
 		const g = document.createElementNS(NS, "g");
 		g.setAttribute("class", "tree-node-group");
 		g.dataset.tree = tree.id;
+		g.dataset.issue = node.issueId;
+		g.dataset.issueTitle = node.issueTitle;
 		g.dataset.manual = node.manual ? "1" : "0";
+		g.dataset.uncertain = node.uncertain ? "1" : "0";
+		g.dataset.reason = node.reason || "";
 		if (node.manual) g.classList.add("is-manual");
+		if (node.uncertain) g.classList.add("is-uncertain");
 		g.dataset.round = String(node.qIndex);
 		g.dataset.kind = node.kind;
+		g.dataset.isBranch = node.isBranch ? "1" : "0";
 		g.dataset.key = node.key;
 		g.dataset.parent = node.parent ?? "";
-		g.dataset.branchRoot = colorRoot.get(node.key) ?? "";
-		const children = childrenOf.get(node.key)?.length ?? 0;
-		g.dataset.children = String(children);
-		const color = colorFor(node);
+		g.dataset.children = String(node.children);
+
 		const hit = document.createElementNS(NS, "circle");
-		hit.setAttribute("cx", String(x(node.qIndex)));
-		hit.setAttribute("cy", String(y(laneOf(node))));
+		hit.setAttribute("cx", String(node.x));
+		hit.setAttribute("cy", String(node.y));
 		hit.setAttribute("r", "10");
 		hit.setAttribute("class", "tree-node-hit");
+
 		const dot = document.createElementNS(NS, "circle");
-		dot.setAttribute("cx", String(x(node.qIndex)));
-		dot.setAttribute("cy", String(y(laneOf(node))));
-		dot.setAttribute("r", children ? "7" : "5.2");
-		dot.setAttribute("class", node.kind === "branch" ? "tree-node has-link" : "tree-node");
-		if (color) dot.style.fill = color;
+		dot.setAttribute("cx", String(node.x));
+		dot.setAttribute("cy", String(node.y));
+		dot.setAttribute("r", node.children ? "7" : "5.2");
+		dot.setAttribute("class", node.isBranch ? "tree-node has-link" : "tree-node");
+		if (node.color) dot.style.fill = node.color;
 		g.append(hit, dot);
-		if (children) {
+
+		if (node.children) {
 			const toggle = document.createElementNS(NS, "text");
-			toggle.setAttribute("x", String(x(node.qIndex)));
-			toggle.setAttribute("y", String(y(laneOf(node))));
+			toggle.setAttribute("x", String(node.x));
+			toggle.setAttribute("y", String(node.y));
 			toggle.setAttribute("dy", "0.34em");
 			toggle.setAttribute("class", "tree-toggle");
 			toggle.textContent = "−";
@@ -1929,7 +2971,7 @@ function treeCanvas(tree) {
 	return svg;
 }
 
-/** 折叠：脑图式收起该节点的所有后代（沿 parent 链）。 */
+/** 折叠：脑图式收起该节点的所有下游节点与子问题（沿 visual parent 链）。 */
 function applyTreeCollapse(canvas, collapsed) {
 	const groups = [...canvas.querySelectorAll(".tree-node-group")];
 	const byKey = new Map(groups.map((group) => [group.dataset.key, group]));
@@ -1955,26 +2997,25 @@ function applyTreeCollapse(canvas, collapsed) {
 	}
 }
 
-/** 高亮一条分支（分支根及其所有后代所在的整条侧枝），传空则清除。 */
-function focusTreeBranch(canvas, branchKey) {
-	canvas.classList.toggle("is-focusing", Boolean(branchKey));
+/** 高亮一个子问题及其全部后代子问题；悬停根问题或传空则清除高亮。 */
+function focusTreeBranch(canvas, issueId) {
+	const rootId = canvas.dataset.tree;
+	const active = Boolean(issueId && issueId !== rootId);
+	const highlighted = active ? canvas._descendantsOf?.get(issueId) ?? new Set([issueId]) : null;
+	canvas.classList.toggle("is-focusing", active);
 	for (const group of canvas.querySelectorAll(".tree-node-group")) {
-		group.classList.toggle("is-in-branch", Boolean(branchKey) && group.dataset.branchRoot === branchKey);
+		group.classList.toggle("is-in-branch", active && Boolean(highlighted?.has(group.dataset.issue)));
 	}
 	for (const edge of canvas.querySelectorAll(".tree-edge")) {
-		edge.classList.toggle("is-in-branch", Boolean(branchKey) && edge.dataset.branchRoot === branchKey);
+		edge.classList.toggle("is-in-branch", active && Boolean(highlighted?.has(edge.dataset.issue)));
 	}
 }
 
-// ---------------------------------------------------------------- 主题树人工修正（T3.2）
+// ---------------------------------------------------------------- 问题树人工修正
 
-/** 用 /api/trees 的响应刷新本地主题缓存（写接口会直接返回合成结果）。 */
+/** 用 /api/trees 的响应刷新本地缓存（写接口会直接返回合成结果）。 */
 function applyTreePayload(data) {
-	state.trees = Array.isArray(data?.trees) ? data.trees : [];
-	state.treesStale = Boolean(data?.version && data?.currentVersion && data.version !== data.currentVersion);
-	state.treesOverrideCount = Number(data?.overrideCount?.nodes) || 0;
-	state.treesStaleOverrides = Array.isArray(data?.staleOverrides) ? data.staleOverrides.length : 0;
-	state.treesExcluded = Array.isArray(data?.excluded) ? data.excluded : [];
+	syncTreesFromPayload(data);
 	state.treesAt = Date.now();
 	state.treeError = "";
 	if (state.treeId && !state.trees.some((tree) => tree.id === state.treeId)) {
@@ -2008,22 +3049,85 @@ function openTreeMenu(x, y, context) {
 	renderTreeMenu();
 }
 
-async function treePatchNode(key, patch) {
+async function treePatchRound(key, patch) {
 	try {
-		applyTreePayload(await treeRequest("node", "PATCH", { key, ...patch }));
+		applyTreePayload(await treeRequest("round", "PATCH", { key, ...patch }));
 	} catch (err) {
 		state.treeError = err.message;
 		renderMain();
 	}
 }
 
-async function treeResetNode(key) {
+async function treeResetRound(key) {
 	try {
-		applyTreePayload(await treeRequest("node", "DELETE", { key }));
+		applyTreePayload(await treeRequest("round", "DELETE", { key }));
 	} catch (err) {
 		state.treeError = err.message;
 		renderMain();
 	}
+}
+
+async function treePatchIssue(issueId, patch) {
+	try {
+		applyTreePayload(await treeRequest("issue", "PATCH", { issueId, ...patch }));
+	} catch (err) {
+		state.treeError = err.message;
+		renderMain();
+	}
+}
+
+/** 自定义页内输入弹窗（替代原生 prompt），用于重命名问题或拆为新问题。 */
+function openTreeTextModal({ title, placeholder = "", initial = "", confirmText = "确定", onSubmit }) {
+	document.querySelector(".tree-text-modal")?.remove();
+	const close = () => overlay.remove();
+	const input = h("input", {
+		class: "tree-text-input",
+		type: "text",
+		value: initial,
+		placeholder,
+		maxLength: 80,
+	});
+	const submit = () => {
+		const value = input.value.trim();
+		if (!value) return;
+		close();
+		void onSubmit(value);
+	};
+	input.addEventListener("keydown", (event) => {
+		if (event.key === "Enter") {
+			event.preventDefault();
+			submit();
+		} else if (event.key === "Escape") {
+			event.preventDefault();
+			close();
+		}
+	});
+	const overlay = h(
+		"div",
+		{ class: "settings-overlay tree-text-modal" },
+		h(
+			"article",
+			{ class: "settings-dialog tree-confirm", role: "dialog", "aria-modal": "true", "aria-label": title },
+			h("header", { class: "settings-head" }, h("span", { class: "settings-title", text: title })),
+			h(
+				"div",
+				{ class: "settings-body" },
+				input,
+				h(
+					"div",
+					{ class: "tree-confirm-actions" },
+					h("button", { class: "kb-btn", type: "button", text: "取消", onclick: close }),
+					h("button", { class: "kb-btn is-danger-solid", type: "button", text: confirmText, onclick: submit }),
+				),
+			),
+		),
+	);
+	overlay.addEventListener("pointerdown", (event) => {
+		if (event.target === overlay) close();
+	});
+	document.body.append(overlay);
+	input.focus();
+	input.select();
 }
 
 /** 「恢复自动」确认：清空本会话全部人工覆盖，底稿不变。 */
@@ -2040,7 +3144,7 @@ function openTreeResetConfirm() {
 			h(
 				"div",
 				{ class: "settings-body" },
-				h("p", { class: "tree-confirm-text", text: `将清除本会话的 ${state.treesOverrideCount} 处人工调整，主题回到算法切分结果。底稿不受影响。` }),
+				h("p", { class: "tree-confirm-text", text: `将清除本会话的 ${state.treesOverrideCount} 处人工调整，问题树回到模型拆分结果。底稿不受影响。` }),
 				h(
 					"div",
 					{ class: "tree-confirm-actions" },
@@ -2081,7 +3185,7 @@ function placeTreeMenu(menu, ctx) {
 	menu.querySelector(".menu-item")?.focus();
 }
 
-/** 右键菜单：节点操作分多态（root / 选父 / 选目标主题 / 选目标节点），避免嵌套子菜单的悬停问题。 */
+/** 右键菜单：直接操作问题树（改归到问题 / 拆为新子问题或根问题 / 重命名 / 合并 / 设父问题 / 移出与恢复）。 */
 function renderTreeMenu() {
 	const ctx = state.treeMenu;
 	if (!ctx) return;
@@ -2104,117 +3208,161 @@ function renderTreeMenu() {
 		ctx.view = "root";
 		renderTreeMenu();
 	};
+	const allIssuesList = () => {
+		const out = [];
+		for (const t of state.trees) {
+			for (const iss of t.issues ?? []) {
+				out.push({ ...iss, rootId: t.id, rootTitle: t.title });
+			}
+		}
+		return out;
+	};
 
 	if (!ctx.nodeKey) {
-		menu.append(
-			item("恢复此主题的人工调整", async () => {
-				closeTreeMenu();
-				try {
-					applyTreePayload(await treeRequest("reset", "POST", { treeId: tree.id }));
-				} catch (err) {
-					state.treeError = err.message;
-					renderMain();
-				}
-			}),
-		);
+		// 右键泳道标题（根问题）
+		if (ctx.view === "merge") {
+			const targets = allIssuesList().filter((iss) => iss.rootId !== tree.id);
+			menu.append(
+				h("div", { class: "menu-label", text: `合并「${tree.title.slice(0, 18)}」到` }),
+				item("← 返回", back),
+				...targets.map((iss) =>
+					item(`${iss.depth > 0 ? `${"  ".repeat(iss.depth)}↳ ` : ""}${iss.title.slice(0, 24)}`, () => {
+						closeTreeMenu();
+						void treePatchIssue(tree.id, { mergedInto: iss.id });
+					}),
+				),
+			);
+			if (!targets.length) menu.append(item("没有其它问题", () => {}, { disabled: true }));
+		} else if (ctx.view === "reparent") {
+			const targets = allIssuesList().filter((iss) => iss.rootId !== tree.id);
+			menu.append(
+				h("div", { class: "menu-label", text: `设为哪个问题的子问题` }),
+				item("← 返回", back),
+				...targets.map((iss) =>
+					item(`${iss.depth > 0 ? `${"  ".repeat(iss.depth)}↳ ` : ""}${iss.title.slice(0, 24)}`, () => {
+						closeTreeMenu();
+						void treePatchIssue(tree.id, { parentId: iss.id });
+					}),
+				),
+			);
+			if (!targets.length) menu.append(item("没有其它问题", () => {}, { disabled: true }));
+		} else {
+			menu.append(
+				item("重命名问题…", () => {
+					closeTreeMenu();
+					openTreeTextModal({
+						title: "重命名问题",
+						initial: tree.title,
+						placeholder: "输入新的问题标题",
+						onSubmit: (title) => treePatchIssue(tree.id, { title }),
+					});
+				}),
+				item("合并到其它问题…", () => {
+					ctx.view = "merge";
+					renderTreeMenu();
+				}),
+				item("设为某问题的子问题…", () => {
+					ctx.view = "reparent";
+					renderTreeMenu();
+				}),
+				item("隐藏此问题", () => {
+					closeTreeMenu();
+					void treePatchIssue(tree.id, { hidden: true });
+				}),
+				item("恢复此问题的人工调整", async () => {
+					closeTreeMenu();
+					try {
+						applyTreePayload(await treeRequest("reset", "POST", { issueId: tree.id }));
+					} catch (err) {
+						state.treeError = err.message;
+						renderMain();
+					}
+				}),
+			);
+		}
 	} else {
-		const node = (tree.nodes ?? []).find((entry) => entry.key === ctx.nodeKey);
-		if (!node) {
+		const round = (tree.rounds ?? []).find((entry) => entry.key === ctx.nodeKey);
+		if (!round) {
 			state.treeMenu = null;
 			return;
 		}
-		if (ctx.view === "parent") {
-			const candidates = (tree.nodes ?? [])
-				.filter((entry) => entry.qIndex < node.qIndex)
-				.sort((a, b) => Math.abs(a.qIndex - node.qIndex) - Math.abs(b.qIndex - node.qIndex));
+		const currentIssue = (tree.issues ?? []).find((entry) => entry.id === round.issueId) ?? tree;
+		if (ctx.view === "assign") {
+			const inTree = (tree.issues ?? []).filter((iss) => iss.id !== round.issueId);
+			const others = state.trees.filter((t) => t.id !== tree.id).flatMap((t) => t.issues ?? []);
 			menu.append(
-				h("div", { class: "menu-label", text: `挂到第 ${node.qIndex + 1} 轮之前` }),
+				h("div", { class: "menu-label", text: `第 ${round.qIndex + 1} 轮改归到问题` }),
 				item("← 返回", back),
-				...candidates.slice(0, 30).map((entry) =>
-					item(`第 ${entry.qIndex + 1} 轮 · ${(entry.label || "").slice(0, 26)}${entry.key === node.parent ? "（当前）" : ""}`, () => {
+				...inTree.map((iss) =>
+					item(`${iss.depth > 0 ? `${"  ".repeat(iss.depth)}↳ ` : ""}${iss.title.slice(0, 26)}`, () => {
 						closeTreeMenu();
-						void treePatchNode(node.key, { parentKey: entry.key });
+						void treePatchRound(round.key, { issueId: iss.id });
+					}),
+				),
+				...(others.length ? [h("div", { class: "menu-label", text: "其它主问题" })] : []),
+				...others.map((iss) =>
+					item(`${iss.depth > 0 ? `${"  ".repeat(iss.depth)}↳ ` : ""}${iss.title.slice(0, 26)}`, () => {
+						closeTreeMenu();
+						void treePatchRound(round.key, { issueId: iss.id });
 					}),
 				),
 			);
-			if (!candidates.length) menu.append(item("没有更早的轮次", () => {}, { disabled: true }));
-		} else if (ctx.view === "tree") {
-			const others = state.trees.filter((entry) => entry.id !== tree.id);
-			menu.append(
-				h("div", { class: "menu-label", text: `移动第 ${node.qIndex + 1} 轮` }),
-				item("← 返回", back),
-				...others.map((entry) =>
-					item(`移到「${entry.title.slice(0, 24)}」`, () => {
-						ctx.view = "target";
-						ctx.targetTreeId = entry.id;
-						renderTreeMenu();
-					}),
-				),
-			);
-			if (!others.length) menu.append(item("没有其它主题", () => {}, { disabled: true }));
+			if (!inTree.length && !others.length) menu.append(item("没有其它问题", () => {}, { disabled: true }));
 		} else if (ctx.view === "exclude") {
 			menu.append(
 				h("div", { class: "menu-label", text: "不参与主题" }),
 				item("← 返回", back),
 				item("只隐藏这一轮", () => {
 					closeTreeMenu();
-					void treePatchNode(node.key, { active: false, hideSubtree: false });
+					void treePatchRound(round.key, { excluded: true });
 				}),
-				item("隐藏这一轮及后续讨论", () => {
+				item(`隐藏所属问题「${(currentIssue.title || "").slice(0, 18)}」`, () => {
 					closeTreeMenu();
-					void treePatchNode(node.key, { active: false, hideSubtree: true });
+					void treePatchIssue(round.issueId, { hidden: true });
 				}),
-			);
-		} else if (ctx.view === "target") {
-			const target = state.trees.find((entry) => entry.id === ctx.targetTreeId);
-			if (!target) {
-				ctx.view = "tree";
-				renderTreeMenu();
-				return;
-			}
-			const candidates = (target.nodes ?? [])
-				.filter((entry) => entry.qIndex < node.qIndex)
-				.sort((a, b) => Math.abs(a.qIndex - node.qIndex) - Math.abs(b.qIndex - node.qIndex));
-			menu.append(
-				h("div", { class: "menu-label", text: `移入「${target.title.slice(0, 22)}」之后` }),
-				item("← 返回主题列表", () => {
-					ctx.view = "tree";
-					renderTreeMenu();
-				}),
-				item("作为该主题的根", () => {
-					closeTreeMenu();
-					void treePatchNode(node.key, { treeId: target.id, parentKey: null });
-				}),
-				...candidates.slice(0, 30).map((entry) =>
-					item(`挂到第 ${entry.qIndex + 1} 轮 · ${(entry.label || "").slice(0, 24)}`, () => {
-						closeTreeMenu();
-						void treePatchNode(node.key, { treeId: target.id, parentKey: entry.key });
-					}),
-				),
 			);
 		} else {
 			menu.append(
-				item("挂到…", () => {
-					ctx.view = "parent";
+				item("改归到问题…", () => {
+					ctx.view = "assign";
 					renderTreeMenu();
 				}),
-				item("拆分为新主题", () => {
+				item("拆为新子问题…", () => {
 					closeTreeMenu();
-					void treePatchNode(node.key, { treeId: "__new__" });
+					openTreeTextModal({
+						title: "拆为新子问题",
+						initial: (round.label || "").slice(0, 24),
+						placeholder: "输入新子问题标题",
+						onSubmit: (title) => treePatchRound(round.key, { newIssue: { title, parentId: tree.id } }),
+					});
 				}),
-				item("移到主题…", () => {
-					ctx.view = "tree";
-					renderTreeMenu();
+				item("拆为新根问题…", () => {
+					closeTreeMenu();
+					openTreeTextModal({
+						title: "拆为新根问题",
+						initial: (round.label || "").slice(0, 24),
+						placeholder: "输入新主问题标题",
+						onSubmit: (title) => treePatchRound(round.key, { newIssue: { title, parentId: null } }),
+					});
+				}),
+				item("重命名所属问题…", () => {
+					closeTreeMenu();
+					openTreeTextModal({
+						title: "重命名问题",
+						initial: currentIssue.title || "",
+						placeholder: "输入新的问题标题",
+						onSubmit: (title) => treePatchIssue(round.issueId, { title }),
+					});
 				}),
 				item("不参与主题", () => {
 					ctx.view = "exclude";
 					renderTreeMenu();
 				}),
-				...(node.manual
+				...(round.manual
 					? [
-							item("恢复此节点的自动位置", () => {
+							item("恢复此轮自动归属", () => {
 								closeTreeMenu();
-								void treeResetNode(node.key);
+								void treeResetRound(round.key);
 							}),
 						]
 					: []),
@@ -2225,7 +3373,7 @@ function renderTreeMenu() {
 	placeTreeMenu(menu, ctx);
 }
 
-/** 主题总览：整页树图（每条泳道一棵树，按轮次对齐），悬停看节点、点击进主题。 */
+/** 主题总览：问题树整页图（每条泳道一棵根问题，按轮次对齐），悬停高亮子问题、点击进主题/子问题。 */
 function renderTopicOverview() {
 	updatePerspectiveButton();
 	if (!state.trees.length) {
@@ -2233,14 +3381,19 @@ function renderTopicOverview() {
 			h(
 				"div",
 				{ class: "empty" },
-				h("div", { text: "还没有主题" }),
-				h("div", { class: "muted", text: state.treesExcluded.length ? "当前没有可见轮次；「视图 → 主题 → 已移出」可查看归档" : "点工具栏「拆分」按提问主题切分这条会话" }),
+				h("div", { text: "还没有问题树" }),
+				h("div", {
+					class: "muted",
+					text: state.treesExcluded.length
+						? "当前没有可见轮次；「视图 → 主题 → 已移出」可查看归档"
+						: "先在右上角「设置」中配置拆分模型与每次分析轮数，再点工具栏「拆分」构建问题树",
+				}),
 			),
 		);
 		return;
 	}
 	let maxQ = 0;
-	for (const tree of state.trees) for (const node of tree.nodes ?? []) maxQ = Math.max(maxQ, node.qIndex);
+	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
 	const canvasWidth = 24 + (maxQ + 1) * TREE_STEP;
 
 	// 顶部轮次标尺（每 10 轮一个刻度）
@@ -2259,57 +3412,67 @@ function renderTopicOverview() {
 	}
 
 	const bands = state.trees.map((tree) => {
-		const nodes = tree.nodes ?? [];
-		const first = nodes[0];
-		const last = nodes[nodes.length - 1];
+		const rounds = tree.rounds ?? [];
+		const first = rounds[0];
+		const last = rounds[rounds.length - 1];
 		const lo = first ? first.qIndex + 1 : 0;
 		const hi = last ? last.qIndex + 1 : 0;
-		const range = lo === hi ? `第 ${lo} 轮` : `${nodes.length} 轮（${lo}–${hi} 区间）`;
-		const branches = nodes.filter((node) => node.kind === "branch").length;
+		const range = lo === hi ? `第 ${lo} 轮` : `${rounds.length} 轮（${lo}–${hi} 区间）`;
+		const subIssues = Math.max(0, (tree.issues?.length ?? 1) - 1);
+		const headTitle = tree.goal ? `${tree.title}\n目标：${tree.goal}` : tree.title;
 		return h(
 			"section",
 			{ class: tree.manual ? "tree-band is-manual" : "tree-band", dataset: { tree: tree.id } },
 			h(
 				"button",
-				{ class: "tree-band-head", type: "button", dataset: { bandHead: tree.id }, title: tree.title },
+				{ class: "tree-band-head", type: "button", dataset: { bandHead: tree.id }, title: headTitle },
 				h("span", { class: "tree-band-title", text: tree.title }),
 				h(
 					"span",
 					{ class: "tree-band-meta" },
 					tree.manual ? h("span", { class: "tree-band-manual", text: "手动" }) : null,
 					h("span", { text: range }),
-					branches ? h("span", { text: `${branches} 个分支` }) : null,
+					subIssues ? h("span", { text: `${subIssues} 个子问题` }) : null,
 				),
 			),
-			h("div", { class: "tree-band-canvas" }, (() => {
-				const canvas = treeCanvas(tree);
-				const collapsedFor = () => new Set([...state.treeCollapsed].filter((item) => item.startsWith(`${tree.id}:`)).map((item) => item.slice(tree.id.length + 1)));
-				applyTreeCollapse(canvas, collapsedFor());
-				canvas.addEventListener("mouseover", (event) => {
-					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
-					if (group) focusTreeBranch(canvas, group.dataset.branchRoot || "");
-				});
-				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
-				canvas.addEventListener("click", (event) => {
-					const target = event.target instanceof Element ? event.target : null;
-					const group = target ? target.closest(".tree-node-group") : null;
-					if (!group) return;
-					event.stopPropagation();
-					const key = group.dataset.key;
-					const action = treeNodeClickAction({ children: group.dataset.children, kind: group.dataset.kind });
-					// 有后续节点：点节点或 −/+ 都是收起/展开（不跳转）
-					if (action === "toggle") {
-						const composite = `${group.dataset.tree}:${key}`;
-						if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
-						else state.treeCollapsed.add(composite);
-						applyTreeCollapse(canvas, collapsedFor());
-						return;
-					}
-					const branchKey = action === "enter-branch" ? key : null;
-					enterTree(group.dataset.tree, Number(group.dataset.round), branchKey);
-				});
-				return canvas;
-			})()),
+			h(
+				"div",
+				{ class: "tree-band-canvas" },
+				(() => {
+					const canvas = treeCanvas(tree);
+					const collapsedFor = () =>
+						new Set([...state.treeCollapsed].filter((item) => item.startsWith(`${tree.id}:`)).map((item) => item.slice(tree.id.length + 1)));
+					applyTreeCollapse(canvas, collapsedFor());
+					canvas.addEventListener("mouseover", (event) => {
+						const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
+						if (group) focusTreeBranch(canvas, group.dataset.issue || "");
+					});
+					canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
+					canvas.addEventListener("click", (event) => {
+						const target = event.target instanceof Element ? event.target : null;
+						const group = target ? target.closest(".tree-node-group") : null;
+						if (!group) return;
+						event.stopPropagation();
+						const key = group.dataset.key;
+						const action = treeNodeClickAction({
+							children: group.dataset.children,
+							kind: group.dataset.kind,
+							isBranch: group.dataset.isBranch === "1",
+						});
+						// 有下游节点：原地收起/展开
+						if (action === "toggle") {
+							const composite = `${group.dataset.tree}:${key}`;
+							if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
+							else state.treeCollapsed.add(composite);
+							applyTreeCollapse(canvas, collapsedFor());
+							return;
+						}
+						const branchIssueId = action === "enter-branch" ? group.dataset.issue : null;
+						enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId);
+					});
+					return canvas;
+				})(),
+			),
 		);
 	});
 
@@ -2320,8 +3483,17 @@ function renderTopicOverview() {
 			"div",
 			{ class: "tree-graph-head" },
 			h("h2", { text: "主题" }),
-			h("span", { class: "side-count", text: `${state.trees.length} 棵` }),
-			state.treesStale ? h("span", { class: "tree-stale", text: "旧算法结果，建议重新拆分" }) : null,
+			h("span", { class: "side-count", text: `${state.trees.length} 个主问题` }),
+			state.treesStale ? h("span", { class: "tree-stale", text: "提示词已更新，建议重新拆分" }) : null,
+			state.treesUncertainCount ? h("span", { class: "tree-uncertain-badge", text: `待确认 ${state.treesUncertainCount} 轮` }) : null,
+			state.treesActiveJob?.status === "paused"
+				? h("button", {
+						class: "tree-manual-btn",
+						type: "button",
+						text: `有暂停的拆分（${state.treesActiveJob.processed}/${state.treesActiveJob.total}）· 继续`,
+						onclick: () => openSplitPauseDialog(state.treesActiveJob),
+					})
+				: null,
 			state.treesStaleOverrides ? h("span", { class: "tree-stale", text: `${state.treesStaleOverrides} 条人工调整已失效` }) : null,
 			state.treesOverrideCount
 				? h(
@@ -2331,24 +3503,29 @@ function renderTopicOverview() {
 					)
 				: null,
 			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
-			h("span", { class: "muted tree-graph-hint", text: "悬停高亮分支；点有后续的节点收起/展开；末节点点击进入（分支末节点只看该分支）；右键节点手动调整；点泳道标题进入主题" }),
+			h("span", {
+				class: "muted tree-graph-hint",
+				text: "每条泳道=主问题，彩色层=子问题；悬停高亮子问题；点有后续的节点收起/展开；末节点进入；右键调整",
+			}),
 		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
 	);
 	mainInner.replaceChildren(graph);
 
-	// 悬停详情（跟随节点，避免原生 title 的延迟）
+	// 悬停详情（跟随节点，展示轮次、所属问题标题、待确认原因与提问摘要）
 	const tip = h("div", { class: "tree-tip", hidden: true });
 	graph.append(tip);
 	const showTip = (group, event) => {
 		const round = Number(group.dataset.round) + 1;
 		const q = (state.data?.questions ?? []).find((item) => item.index === Number(group.dataset.round));
 		const text = q?.summary ?? "";
+		const issueTitle = group.dataset.issueTitle ? ` · ${group.dataset.issueTitle}` : "";
 		const manual = group.dataset.manual === "1" ? " · 手动调整" : "";
-		tip.textContent = `第 ${round} 轮${manual}${text ? ` · ${text}` : ""}`;
+		const uncertain = group.dataset.uncertain === "1" ? ` · 待确认${group.dataset.reason ? `（${group.dataset.reason}）` : ""}` : "";
+		tip.textContent = `第 ${round} 轮${issueTitle}${uncertain}${manual}${text ? ` · ${text}` : ""}`;
 		tip.hidden = false;
 		const rect = graph.getBoundingClientRect();
-		tip.style.left = `${Math.min(event.clientX - rect.left + 12, rect.width - 260)}px`;
+		tip.style.left = `${Math.min(event.clientX - rect.left + 12, rect.width - 280)}px`;
 		tip.style.top = `${event.clientY - rect.top + 14}px`;
 	};
 	graph.addEventListener("mouseover", (event) => {
@@ -2359,13 +3536,13 @@ function renderTopicOverview() {
 		const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
 		if (group) tip.hidden = true;
 	});
-	graph.addEventListener("leave", () => {
+	graph.addEventListener("mouseleave", () => {
 		tip.hidden = true;
 	});
 	graph.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
 		const bandHead = target?.closest(".tree-band-head");
-		if (target?.closest(".tree-node-group")) return; // 节点点击由各泳道 canvas 处理（高亮/二次进入）
+		if (target?.closest(".tree-node-group")) return;
 		if (bandHead) enterTree(bandHead.dataset.bandHead);
 	});
 	graph.addEventListener("contextmenu", (event) => {
@@ -2521,10 +3698,11 @@ function renderMain() {
 						class: "q-restore",
 						type: "button",
 						dataset: { restore: archived.entry.key },
-						title: `恢复${roundLabel}到主题`,
+						title: archived.entry.hiddenIssueId ? `恢复问题「${archived.entry.issueTitle || ""}」到主题` : `恢复${roundLabel}到主题`,
 						onclick: (event) => {
 							event.stopPropagation();
-							void treeResetNode(archived.entry.key);
+							if (archived.entry.hiddenIssueId) void treePatchIssue(archived.entry.hiddenIssueId, { hidden: false });
+							else void treeResetRound(archived.entry.key);
 						},
 					}, "恢复"),
 				);
@@ -4060,6 +5238,7 @@ function closeOtherMenus(keep) {
 	if (keep !== "sort" && state.sortOpen) setSortMenuOpen(false);
 	if (keep !== "perspective" && state.perspectiveOpen) setPerspectiveMenuOpen(false);
 	if (keep !== "source" && state.sourceMenuOpen) setSourceMenuOpen(false);
+	if (keep !== "split" && state.splitOpen) setSplitMenuOpen(false);
 }
 
 el("filter-btn").addEventListener("click", (e) => {
@@ -4243,10 +5422,38 @@ el("tree-confirm").addEventListener("pointerdown", (event) => {
 
 // 主题面包屑只显示当前位置；切换视图走「视图」菜单（无返回按钮）
 
-// 拆分按钮：空闲发起；拆分中点击取消
-el("split-btn").addEventListener("click", () => {
-	if (state.splitJob) void cancelSplit();
-	else void startSplit();
+// 拆分按钮：点击展开菜单（执行 / 状态）；「执行中」再次点击即取消
+el("split-btn").addEventListener("click", (e) => {
+	e.stopPropagation();
+	if (!state.splitOpen) closeOtherMenus("split");
+	setSplitMenuOpen(!state.splitOpen);
+});
+
+el("split-menu").addEventListener("click", (e) => {
+	e.stopPropagation();
+	const action = e.target instanceof Element ? e.target.closest("[data-split-action]")?.dataset.splitAction : "";
+	if (!action) return;
+	setSplitMenuOpen(false);
+	if (action === "run") void runSplitFromMenu();
+	else if (action === "status") void openSplitStatusPanel();
+});
+
+// 拆分菜单键盘导航：上下循环 / Escape 关闭回按钮
+el("split-menu").addEventListener("keydown", (e) => {
+	const items = [...el("split-menu").querySelectorAll('button[role^="menuitem"]')];
+	if (items.length === 0) return;
+	const index = items.indexOf(document.activeElement);
+	if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+		e.preventDefault();
+		const step = e.key === "ArrowDown" ? 1 : -1;
+		items[(index + step + items.length) % items.length].focus();
+		return;
+	}
+	if (e.key === "Escape") {
+		e.preventDefault();
+		setSplitMenuOpen(false);
+		el("split-btn").focus();
+	}
 });
 
 // 视角菜单键盘导航：上下循环 / Escape 关闭回按钮
@@ -4275,6 +5482,10 @@ document.addEventListener(
 		// 排序菜单外点关闭（同来源菜单的捕获策略）
 		if (state.sortOpen && !(e.target instanceof Element && e.target.closest("#sort-root"))) {
 			setSortMenuOpen(false);
+		}
+		// 拆分菜单外点关闭
+		if (state.splitOpen && !(e.target instanceof Element && e.target.closest("#split-root"))) {
+			setSplitMenuOpen(false);
 		}
 		// 视角菜单外点关闭（同来源菜单的捕获策略；菜单项点击后菜单自身关闭，此处只兜底）
 		if (state.perspectiveOpen && !(e.target instanceof Element && e.target.closest("#perspective-root"))) {
@@ -4587,7 +5798,25 @@ function selectSession(id, from = null) {
 	state.treeBranch = null;
 	state.treeOverview = false;
 	state.treeArchive = false;
-	if (state.splitJob) void cancelSplit();
+	closeSplitStatusDialog();
+	setSplitMenuOpen(false);
+	state.splitHistory = [];
+	state.splitHistoryAt = 0;
+	state.splitHistoryError = "";
+	state.splitHistoryJobId = null;
+	state.splitTrace = [];
+	state.splitTraceJobId = null;
+	state.splitTraceSeq = 0;
+	state.splitTraceOpen = new Set();
+	state.splitTraceSteps = new Set();
+	state.splitTraceTextOpen = new Set();
+	document.querySelector(".tree-quote-modal")?.remove();
+	if (state.splitJob) {
+		stopSplitPolling();
+		state.splitJob = null;
+		state.splitSnap = null;
+		setSplitButton("拆分");
+	}
 	if (state.pendingSplit) closeTreeConfirm(true);
 	state.toolNames = [];
 	state.deriveTargets = new Map();
@@ -4760,8 +5989,8 @@ el("session-search").addEventListener("input", (e) => {
 });
 
 // ---------------------------------------------------------------------------
-// 设置对话框（顶栏聊天按钮右侧）：先只有「主题树 → 拆分模型」一项，
-// 选择写进全局偏好 treeSplitModel（"" = 仅规则），持久化在 SQLite。
+// 设置对话框（顶栏聊天按钮右侧）：「主题树」分组包含拆分模型、每次分析轮数、
+// 是否允许查阅额外上下文三项全局偏好，持久化在 SQLite ui_pref。
 // ---------------------------------------------------------------------------
 
 let settingsModels = null; // { models: [{provider,id,name}], providers: [] }
@@ -4770,16 +5999,23 @@ const SETTINGS_MODELS_TTL_MS = 60_000;
 
 function currentTreeModelLabel() {
 	const value = globalPrefs.treeSplitModel;
-	if (!value) return "仅规则";
+	if (!value) return "未选择";
 	const hit = settingsModels?.models?.find((m) => `${m.provider}/${m.id}` === value);
 	return hit ? `${hit.provider}/${hit.name}` : value;
 }
 
-function updateTreeModelLabel() {
+function updateTreeSettingsUi() {
 	const label = el("settings-tree-model-label");
-	if (!label) return;
-	label.textContent = currentTreeModelLabel();
-	el("settings-tree-model").title = globalPrefs.treeSplitModel ? `拆分模型：${currentTreeModelLabel()}` : "拆分模型：仅规则（不调用模型）";
+	if (label) {
+		label.textContent = currentTreeModelLabel();
+		el("settings-tree-model").title = globalPrefs.treeSplitModel ? `拆分模型：${currentTreeModelLabel()}` : "拆分模型：未选择";
+	}
+	const batchInput = el("settings-tree-batch-size");
+	if (batchInput) batchInput.value = String(globalPrefs.treeSplitBatchSize ?? 25);
+	const extraInput = el("settings-tree-extra-ctx");
+	if (extraInput) extraInput.checked = globalPrefs.treeSplitExtraContext === true;
+	const thinkingInput = el("settings-tree-thinking");
+	if (thinkingInput) thinkingInput.checked = globalPrefs.treeSplitThinking !== "off";
 }
 
 function positionTreeModelMenu() {
@@ -4823,13 +6059,12 @@ function renderTreeModelMenu() {
 		button.addEventListener("click", () => {
 			globalPrefs.treeSplitModel = value;
 			queueGlobalPrefs({ treeSplitModel: value });
-			updateTreeModelLabel();
+			updateTreeSettingsUi();
 			setTreeModelMenuOpen(false);
-			setSync(value ? `拆分模型：${label}` : "拆分模型：仅规则", "ok");
+			setSync(value ? `拆分模型：${label}` : "拆分模型已清空", "ok");
 		});
 		return button;
 	};
-	nodes.push(item("", "仅规则（不调用模型）", "", !globalPrefs.treeSplitModel));
 	if (!settingsModels) {
 		nodes.push(h("div", { class: "menu-label", role: "presentation", text: "正在加载模型…" }));
 		menu.replaceChildren(...nodes);
@@ -4863,7 +6098,7 @@ async function ensureSettingsModels(refresh = false) {
 		settingsModelsAt = Date.now();
 		setSync(`模型列表不可用：${err.message}`, "warn");
 	}
-	updateTreeModelLabel();
+	updateTreeSettingsUi();
 	if (!el("settings-tree-model-menu").hidden) {
 		renderTreeModelMenu();
 		positionTreeModelMenu();
@@ -4878,7 +6113,7 @@ function setAppSettingsOpen(open) {
 	el("settings-btn").setAttribute("aria-pressed", String(open));
 	setTreeModelMenuOpen(false);
 	if (open) {
-		updateTreeModelLabel();
+		updateTreeSettingsUi();
 		void ensureSettingsModels();
 	}
 }
@@ -4891,6 +6126,26 @@ el("settings-overlay").addEventListener("pointerdown", (event) => {
 el("settings-tree-model").addEventListener("click", (event) => {
 	event.stopPropagation();
 	setTreeModelMenuOpen(el("settings-tree-model-menu").hidden);
+});
+el("settings-tree-batch-size")?.addEventListener("change", (event) => {
+	const value = Math.min(100, Math.max(5, Math.round(Number(event.target.value) || 25)));
+	event.target.value = String(value);
+	globalPrefs.treeSplitBatchSize = value;
+	queueGlobalPrefs({ treeSplitBatchSize: value });
+	setSync(`每次分析轮数：${value} 轮`, "ok");
+});
+el("settings-tree-extra-ctx")?.addEventListener("change", (event) => {
+	const checked = event.target.checked === true;
+	globalPrefs.treeSplitExtraContext = checked;
+	queueGlobalPrefs({ treeSplitExtraContext: checked });
+	setSync(checked ? "已允许拆分时按需查阅本会话额外上下文" : "拆分时仅发送用户提问", "ok");
+});
+el("settings-tree-thinking")?.addEventListener("change", (event) => {
+	const checked = event.target.checked === true;
+	const level = checked ? "low" : "off";
+	globalPrefs.treeSplitThinking = level;
+	queueGlobalPrefs({ treeSplitThinking: level });
+	setSync(checked ? "拆分时开启模型思考（low，会略增 token 与耗时）" : "拆分时不请求模型思考", "ok");
 });
 // 设置页滚动/窗口缩放时跟随按钮重定位（菜单用 fixed，避免被滚动容器裁剪）
 document.addEventListener(
@@ -5041,6 +6296,21 @@ document.addEventListener("keydown", (e) => {
 		// 主题树右键菜单最上层
 		if (state.treeMenu) {
 			closeTreeMenu();
+			return;
+		}
+		// 文本输入弹窗
+		if (document.querySelector(".tree-text-modal")) {
+			document.querySelector(".tree-text-modal").remove();
+			return;
+		}
+		// 拆分状态弹窗：Esc = 最小化（不取消任务）
+		if (splitStatusModal) {
+			closeSplitStatusDialog();
+			return;
+		}
+		// 拆分报价弹窗
+		if (document.querySelector(".tree-quote-modal")) {
+			document.querySelector(".tree-quote-modal").remove();
 			return;
 		}
 		// 恢复自动确认弹窗

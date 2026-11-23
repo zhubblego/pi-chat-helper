@@ -18,6 +18,9 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"foldAllRounds",
 	"roundOrder",
 	"treeSplitModel",
+	"treeSplitBatchSize",
+	"treeSplitExtraContext",
+	"treeSplitThinking",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",
@@ -36,6 +39,7 @@ export const LEGACY_GLOBAL_KEYS = Object.freeze({
 
 export const THEME_VALUES = Object.freeze(["system", "light", "dark"]);
 export const PERSPECTIVE_PREF_VALUES = Object.freeze(["all", "model"]);
+export const THINKING_PREF_VALUES = Object.freeze(["off", "minimal", "low", "medium", "high", "max"]);
 export const ROUND_ORDER_VALUES = Object.freeze(["asc", "desc"]);
 
 function isPlainObject(value) {
@@ -79,8 +83,17 @@ export function normalizeGlobalPrefs(value) {
 	if (PERSPECTIVE_PREF_VALUES.includes(value.perspective)) out.perspective = value.perspective;
 	if (typeof value.foldAllRounds === "boolean") out.foldAllRounds = value.foldAllRounds;
 	if (ROUND_ORDER_VALUES.includes(value.roundOrder)) out.roundOrder = value.roundOrder;
-	// 拆分用模型："" = 仅规则；否则 "provider/modelId"
+	// 拆分用模型："provider/modelId"（"" = 未选择）
 	if (typeof value.treeSplitModel === "string") out.treeSplitModel = value.treeSplitModel.slice(0, 200);
+	// 每次分析轮数：5–100 整数
+	if (Object.prototype.hasOwnProperty.call(value, "treeSplitBatchSize")) {
+		const size = Number(value.treeSplitBatchSize);
+		if (Number.isFinite(size)) out.treeSplitBatchSize = Math.min(100, Math.max(5, Math.round(size)));
+	}
+	// 是否允许模型按需查阅本会话的 AI 回答与工具摘要（默认关闭）
+	if (typeof value.treeSplitExtraContext === "boolean") out.treeSplitExtraContext = value.treeSplitExtraContext;
+	// 拆分时的模型思考级别：off / minimal / low / medium / high / max（默认 off）
+	if (THINKING_PREF_VALUES.includes(value.treeSplitThinking)) out.treeSplitThinking = value.treeSplitThinking;
 	if (isPlainObject(value.translate)) out.translate = { ...value.translate };
 	if (typeof value.chatOpen === "boolean") out.chatOpen = value.chatOpen;
 	for (const key of ["chatWidth", "composerHeight"]) {

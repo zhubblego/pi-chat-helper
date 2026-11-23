@@ -131,10 +131,13 @@
 					<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.8 1.8h2.4M5.6 1.8v3.3L2.9 9.7c-.3.5.1 1.1.7 1.1h4.8c.6 0 1-.6.7-1.1L6.4 5.1V1.8" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
 					<span id="distill-label">蒸馏</span>
 				</button>
-				<button id="split-btn" class="tb-btn" type="button" aria-pressed="false" title="按主题拆分轨迹（规则切分，可在设置里指定模型）">
-					<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.8 6h3.2M5 6l2-2.6h3.2M5 6l2 2.6h3.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="1.8" cy="6" r="0.9" fill="currentColor"/></svg>
-					<span id="split-label">拆分</span>
-				</button>
+				<div id="split-root" class="menu-root">
+					<button id="split-btn" class="tb-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="问题树拆分：执行或查看状态">
+						<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.8 6h3.2M5 6l2-2.6h3.2M5 6l2 2.6h3.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="1.8" cy="6" r="0.9" fill="currentColor"/></svg>
+						<span id="split-label">拆分</span>
+					</button>
+					<div id="split-menu" class="menu" role="menu" hidden></div>
+				</div>
 				<label class="tb-search" title="搜索轨迹">
 					<svg class="tb-search-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.25"/><path d="M10.5 10.5 13.5 13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
 					<input id="search" type="search" placeholder="搜索" aria-label="搜索轨迹">
@@ -287,15 +290,43 @@
 					<div class="settings-row">
 						<div class="settings-row-label">
 							<span>拆分模型</span>
-							<small>主题拆分时用于仲裁边界；留空只按规则切分</small>
+							<small>用于按批分析用户提问、构建问题树</small>
 						</div>
 						<div id="settings-tree-model-root" class="menu-root">
 							<button id="settings-tree-model" class="tb-btn settings-select" type="button" aria-haspopup="menu" aria-expanded="false">
-								<span id="settings-tree-model-label">仅规则</span>
+								<span id="settings-tree-model-label">未选择</span>
 								<span class="tb-chevron" aria-hidden="true">⌄</span>
 							</button>
 							<div id="settings-tree-model-menu" class="menu" role="menu" hidden></div>
 						</div>
+					</div>
+					<div class="settings-row">
+						<div class="settings-row-label">
+							<span>每次分析轮数</span>
+							<small>每批交给模型分析的提问轮数（5–100，默认 25）；文本过长时自动缩减</small>
+						</div>
+						<div class="settings-number-wrap">
+							<input id="settings-tree-batch-size" class="settings-number" type="number" min="5" max="100" step="5" value="25" aria-label="每次分析轮数" />
+							<span class="settings-unit">轮</span>
+						</div>
+					</div>
+					<div class="settings-row">
+						<div class="settings-row-label">
+							<span>允许查阅额外上下文</span>
+							<small>默认仅发送用户提问；开启后指代不明时允许只读查阅本会话 AI 回答与工具摘要（每批限 2 次）</small>
+						</div>
+						<label class="settings-toggle">
+							<input id="settings-tree-extra-ctx" type="checkbox" aria-label="允许查阅额外上下文" />
+						</label>
+					</div>
+					<div class="settings-row">
+						<div class="settings-row-label">
+							<span>拆分时模型思考</span>
+							<small>默认关闭；开启后模型的思考过程会折叠显示在拆分状态框（会增加 token 消耗与耗时）</small>
+						</div>
+						<label class="settings-toggle">
+							<input id="settings-tree-thinking" type="checkbox" aria-label="拆分时开启模型思考" />
+						</label>
 					</div>
 				</section>
 			</div>

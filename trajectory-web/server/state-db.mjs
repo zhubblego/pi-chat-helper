@@ -31,6 +31,9 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"foldAllRounds",
 	"roundOrder",
 	"treeSplitModel",
+	"treeSplitBatchSize",
+	"treeSplitExtraContext",
+	"treeSplitThinking",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",
@@ -121,58 +124,67 @@ CREATE TABLE IF NOT EXISTS knowledge_note (
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_note_collection ON knowledge_note(collection_id);
 
-CREATE TABLE IF NOT EXISTS conv_tree (
+-- 最终问题树（每会话仅 1 行，全部批次汇总后一次性写入）
+CREATE TABLE IF NOT EXISTS topic_tree (
 	source TEXT NOT NULL,
 	session_id TEXT NOT NULL,
-	tree_id TEXT NOT NULL,
-	title TEXT NOT NULL,
-	order_index INTEGER NOT NULL,
-	root_key TEXT NOT NULL,
-	algo_version TEXT NOT NULL,
-	model TEXT NOT NULL DEFAULT 'rules',
+	version TEXT NOT NULL,
+	model TEXT NOT NULL,
+	batch_size INTEGER NOT NULL DEFAULT 25,
+	last_key TEXT,
+	tree_json TEXT NOT NULL,
+	stats_json TEXT NOT NULL DEFAULT '{}',
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (source, session_id)
+);
+
+-- 问题树人工覆盖层（每会话仅 1 行，重拆保留，随时可恢复自动）
+CREATE TABLE IF NOT EXISTS topic_tree_override (
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	payload_json TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	PRIMARY KEY (source, session_id)
+);
+
+-- 问题树拆分任务：运行中/暂停/历史都从这里读；确认覆盖后只保留摘要行
+CREATE TABLE IF NOT EXISTS problem_split_job (
+	job_id TEXT PRIMARY KEY,
+	source TEXT NOT NULL,
+	session_id TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	model TEXT NOT NULL,
+	batch_size INTEGER NOT NULL DEFAULT 25,
+	allow_extra_context INTEGER NOT NULL DEFAULT 0,
+	thinking TEXT,
+	status TEXT NOT NULL,
+	stage TEXT NOT NULL,
+	pause_reason TEXT,
+	error TEXT,
+	processed INTEGER NOT NULL DEFAULT 0,
+	total INTEGER NOT NULL DEFAULT 0,
+	batches INTEGER NOT NULL DEFAULT 0,
+	trees INTEGER NOT NULL DEFAULT 0,
+	issues INTEGER NOT NULL DEFAULT 0,
+	tokens_in INTEGER NOT NULL DEFAULT 0,
+	tokens_out INTEGER NOT NULL DEFAULT 0,
+	cost REAL NOT NULL DEFAULT 0,
+	started_at TEXT NOT NULL,
+	finished_at TEXT,
+	updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_problem_split_job_session ON problem_split_job(source, session_id, started_at DESC);
+
+-- 拆分临时对话：每批每次尝试一行（上下文摘要/思考/输出/工具调用），覆盖或丢弃后清理
+CREATE TABLE IF NOT EXISTS problem_split_trace (
+	job_id TEXT NOT NULL,
+	seq INTEGER NOT NULL,
+	batch_no INTEGER NOT NULL DEFAULT 0,
+	attempt INTEGER NOT NULL DEFAULT 1,
+	payload_json TEXT NOT NULL,
 	created_at TEXT NOT NULL,
-	PRIMARY KEY (source, session_id, tree_id)
-);
-
-CREATE TABLE IF NOT EXISTS conv_tree_node (
-	source TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	tree_id TEXT NOT NULL,
-	node_key TEXT NOT NULL,
-	parent_key TEXT,
-	q_index INTEGER NOT NULL,
-	kind TEXT NOT NULL,
-	label TEXT NOT NULL DEFAULT '',
-	score REAL NOT NULL DEFAULT 0,
-	PRIMARY KEY (source, session_id, tree_id, node_key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_conv_tree_node_tree ON conv_tree_node(source, session_id, tree_id);
-
--- 人工修正覆盖层：按节点 key 存，重拆底稿时保留；NULL 表示跟随底稿
-CREATE TABLE IF NOT EXISTS conv_tree_override (
-	source TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	node_key TEXT NOT NULL,
-	tree_id TEXT,
-	parent_key TEXT,
-	kind TEXT,
-	active INTEGER NOT NULL DEFAULT 1,
-	hide_subtree INTEGER NOT NULL DEFAULT 0,
-	updated_at TEXT NOT NULL,
-	PRIMARY KEY (source, session_id, node_key)
-);
-
--- 树级覆盖：标题 / 人工树 / 隐藏
-CREATE TABLE IF NOT EXISTS conv_tree_meta_override (
-	source TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	tree_id TEXT NOT NULL,
-	title TEXT,
-	manual INTEGER NOT NULL DEFAULT 0,
-	hidden INTEGER NOT NULL DEFAULT 0,
-	updated_at TEXT NOT NULL,
-	PRIMARY KEY (source, session_id, tree_id)
+	PRIMARY KEY (job_id, seq)
 );
 `;
 
@@ -293,9 +305,6 @@ function ensureSchema(db) {
 	]) {
 		if (!noteCols.has(name)) db.exec(`ALTER TABLE knowledge_note ADD COLUMN ${name} ${ddl}`);
 	}
-	// 主题覆盖：区分「只移出这一轮」与「移出整棵子树」
-	const treeCols = new Set(db.prepare("PRAGMA table_info(conv_tree_override)").all().map((row) => row.name));
-	if (!treeCols.has("hide_subtree")) db.exec("ALTER TABLE conv_tree_override ADD COLUMN hide_subtree INTEGER NOT NULL DEFAULT 0");
 	const existing = metaGet(db, "schema_version");
 	if (existing === null) {
 		metaSet(db, "schema_version", String(STATE_DB_SCHEMA_VERSION));
@@ -372,6 +381,27 @@ function unavailableState({ path, agentDir, chatDir, settingsPath, reason, log }
 			throw fail();
 		},
 		promoteContext: () => {
+			throw fail();
+		},
+		saveSplitJob: () => {
+			throw fail();
+		},
+		getSplitJob: () => {
+			throw fail();
+		},
+		listSplitJobs: () => {
+			throw fail();
+		},
+		upsertSplitTrace: () => {
+			throw fail();
+		},
+		listSplitTrace: () => {
+			throw fail();
+		},
+		deleteSplitTrace: () => {
+			throw fail();
+		},
+		markInterruptedSplitJobs: () => {
 			throw fail();
 		},
 		migrateLegacy: () => migration,
@@ -919,199 +949,393 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 	}
 
 
-	// ---------------------------------------------------------------- 主题树（按轮次聚类，插件侧视图；不动 pi session）
+	// ---------------------------------------------------------------- 问题树（主题视图唯一真源；每会话 1 行终稿 + 1 行人工覆盖）
 
-	/** 覆盖写入某会话的主题树（一个事务：旧结果整体替换，失败不留半成品）。 */
-	function replaceTopicTrees(source, sessionId, payload) {
+	/** 保存某会话最终汇总的问题树（单事务覆盖写入，不动 pi session）。 */
+	function saveTopicTree(source, sessionId, payload) {
 		assertOpen();
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
-		const trees = Array.isArray(payload?.trees) ? payload.trees : [];
 		const timestamp = currentIso(now);
-		const algoVersion = String(payload?.version ?? "rules-v1").slice(0, 40);
-		const model = String(payload?.model ?? "rules").slice(0, 120);
-		return transaction(() => {
-			db.prepare("DELETE FROM conv_tree_node WHERE source = ? AND session_id = ?").run(src, sid);
-			db.prepare("DELETE FROM conv_tree WHERE source = ? AND session_id = ?").run(src, sid);
-			const insertTree = db.prepare(
-				"INSERT INTO conv_tree (source, session_id, tree_id, title, order_index, root_key, algo_version, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			);
-			const insertNode = db.prepare(
-				"INSERT INTO conv_tree_node (source, session_id, tree_id, node_key, parent_key, q_index, kind, label, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			);
-			trees.forEach((tree, index) => {
-				const treeId = String(tree?.id ?? `tree-${index + 1}`);
-				insertTree.run(src, sid, treeId, String(tree?.title ?? "").slice(0, 120), index, String(tree?.rootKey ?? ""), algoVersion, model, timestamp);
-				for (const node of Array.isArray(tree?.nodes) ? tree.nodes : []) {
-					insertNode.run(
-						src,
-						sid,
-						treeId,
-						String(node?.key ?? ""),
-						node?.parent ? String(node.parent) : null,
-						Number.isFinite(node?.qIndex) ? node.qIndex : -1,
-						String(node?.kind ?? "chain"),
-						String(node?.label ?? "").slice(0, 200),
-						Number(node?.score) || 0,
-					);
-				}
-			});
-			return { trees: trees.length, nodes: trees.reduce((sum, tree) => sum + (tree?.nodes?.length ?? 0), 0) };
-		});
+		const version = String(payload?.version ?? "problem-v1").slice(0, 64);
+		const model = String(payload?.model ?? "").slice(0, 200);
+		const batchSize = Math.min(100, Math.max(5, Math.round(Number(payload?.batchSize) || 25)));
+		const lastKey = typeof payload?.lastKey === "string" && payload.lastKey ? payload.lastKey.slice(0, 200) : null;
+		const issues = Array.isArray(payload?.issues) ? payload.issues : [];
+		const rounds = Array.isArray(payload?.rounds) ? payload.rounds : [];
+		const stats = isPlainObject(payload?.stats) ? payload.stats : {};
+		const treeJson = jsonText({ issues, rounds }, "tree_json");
+		const statsJson = jsonText(stats, "stats_json");
+		db.prepare(
+			`INSERT INTO topic_tree (source, session_id, version, model, batch_size, last_key, tree_json, stats_json, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(source, session_id) DO UPDATE SET
+			   version = excluded.version,
+			   model = excluded.model,
+			   batch_size = excluded.batch_size,
+			   last_key = excluded.last_key,
+			   tree_json = excluded.tree_json,
+			   stats_json = excluded.stats_json,
+			   updated_at = excluded.updated_at`,
+		).run(src, sid, version, model, batchSize, lastKey, treeJson, statsJson, timestamp);
+		const roots = issues.filter((item) => !item?.parentId).length;
+		return { trees: roots, issues: issues.length, rounds: rounds.length, updatedAt: timestamp };
 	}
 
-	/** 读取某会话的人工覆盖层（节点级 + 树级）。 */
-	function getTreeOverrides(source, sessionId) {
+	/** 读取某会话已落库的最终问题树底稿。 */
+	function getTopicTree(source, sessionId) {
 		assertOpen();
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
-		const nodes = db
-			.prepare(
-				"SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, hide_subtree AS hideSubtree, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? ORDER BY node_key ASC",
-			)
-			.all(src, sid)
-			.map((row) => {
-				// NULL = 该字段跟随底稿，读回时省略；只有显式「挂成根」才保留哨兵值
-				const item = { key: row.key, active: Boolean(row.active), hideSubtree: Boolean(row.hideSubtree), updatedAt: row.updatedAt };
-				if (row.treeId != null) item.treeId = row.treeId;
-				if (row.parentKey != null) item.parentKey = row.parentKey;
-				if (row.kind != null) item.kind = row.kind;
-				return item;
-			});
-		const meta = db
-			.prepare(
-				"SELECT tree_id AS treeId, title, manual, hidden, updated_at AS updatedAt FROM conv_tree_meta_override WHERE source = ? AND session_id = ? ORDER BY tree_id ASC",
-			)
-			.all(src, sid)
-			.map((row) => ({ treeId: row.treeId, title: row.title ?? null, manual: Boolean(row.manual), hidden: Boolean(row.hidden), updatedAt: row.updatedAt }));
-		return { nodes, meta };
-	}
-
-	function getTreeNodeOverride(source, sessionId, key) {
-		assertOpen();
 		const row = db
-			.prepare("SELECT node_key AS key, tree_id AS treeId, parent_key AS parentKey, kind, active, hide_subtree AS hideSubtree, updated_at AS updatedAt FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?")
-			.get(normalizeSource(source), normalizeSessionId(sessionId), String(key));
-		if (!row) return null;
-		const item = { key: row.key, active: Boolean(row.active), hideSubtree: Boolean(row.hideSubtree), updatedAt: row.updatedAt };
-		if (row.treeId != null) item.treeId = row.treeId;
-		if (row.parentKey != null) item.parentKey = row.parentKey;
-		if (row.kind != null) item.kind = row.kind;
-		return item;
+			.prepare(
+				"SELECT version, model, batch_size AS batchSize, last_key AS lastKey, tree_json AS treeJson, stats_json AS statsJson, updated_at AS updatedAt FROM topic_tree WHERE source = ? AND session_id = ?",
+			)
+			.get(src, sid);
+		if (!row) {
+			return { version: null, model: null, batchSize: null, lastKey: null, issues: [], rounds: [], stats: null, updatedAt: null };
+		}
+		const tree = parseJson(row.treeJson, { issues: [], rounds: [] });
+		const stats = parseJson(row.statsJson, {});
+		return {
+			version: row.version,
+			model: row.model,
+			batchSize: Number(row.batchSize) || 25,
+			lastKey: row.lastKey ?? null,
+			issues: Array.isArray(tree?.issues) ? tree.issues : [],
+			rounds: Array.isArray(tree?.rounds) ? tree.rounds : [],
+			stats: isPlainObject(stats) ? stats : {},
+			updatedAt: row.updatedAt,
+		};
 	}
 
-	/** 写/改一条节点覆盖（只更新传入的字段；全部清空后删除行）。 */
-	function setTreeNodeOverride(source, sessionId, key, patch = {}) {
+	/** 读取某会话的人工覆盖层（{ rounds, issues }）。 */
+	function getTopicOverrides(source, sessionId) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		const row = db
+			.prepare("SELECT payload_json AS payloadJson FROM topic_tree_override WHERE source = ? AND session_id = ?")
+			.get(src, sid);
+		if (!row) return { rounds: {}, issues: {} };
+		const parsed = parseJson(row.payloadJson, null);
+		return {
+			rounds: isPlainObject(parsed?.rounds) ? { ...parsed.rounds } : {},
+			issues: isPlainObject(parsed?.issues) ? { ...parsed.issues } : {},
+		};
+	}
+
+	/** 覆写某会话的人工覆盖层；全空时删除行。 */
+	function saveTopicOverrides(source, sessionId, payload) {
+		assertOpen();
+		const src = normalizeSource(source);
+		const sid = normalizeSessionId(sessionId);
+		const rounds = isPlainObject(payload?.rounds) ? payload.rounds : {};
+		const issues = isPlainObject(payload?.issues) ? payload.issues : {};
+		if (!Object.keys(rounds).length && !Object.keys(issues).length) {
+			db.prepare("DELETE FROM topic_tree_override WHERE source = ? AND session_id = ?").run(src, sid);
+			return { rounds: {}, issues: {} };
+		}
+		const encoded = jsonText({ rounds, issues }, "topic_tree_override");
+		const timestamp = currentIso(now);
+		db.prepare(
+			`INSERT INTO topic_tree_override (source, session_id, payload_json, updated_at)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(source, session_id) DO UPDATE SET
+			   payload_json = excluded.payload_json,
+			   updated_at = excluded.updated_at`,
+		).run(src, sid, encoded, timestamp);
+		return { rounds, issues };
+	}
+
+	/** 设置单轮人工覆盖（issueId / excluded）；全空时移除该轮覆盖。 */
+	function setTopicRoundOverride(source, sessionId, key, patch = {}) {
 		assertOpen();
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
 		if (!isNonEmptyString(key)) throw new TypeError("key 需为非空字符串");
-		const current = getTreeNodeOverride(src, sid, key);
-		const clean = (value, max) => {
-			if (value == null) return null;
-			const text = String(value).trim().slice(0, max);
-			return text || null;
-		};
-		const next = {
-			treeId: Object.prototype.hasOwnProperty.call(patch, "treeId") ? clean(patch.treeId, 120) : current?.treeId ?? null,
-			parentKey: Object.prototype.hasOwnProperty.call(patch, "parentKey") ? clean(patch.parentKey, 200) : current?.parentKey ?? null,
-			kind: Object.prototype.hasOwnProperty.call(patch, "kind") ? clean(patch.kind, 20) : current?.kind ?? null,
-			active: Object.prototype.hasOwnProperty.call(patch, "active") ? (patch.active ? 1 : 0) : current ? (current.active ? 1 : 0) : 1,
-			hideSubtree: Object.prototype.hasOwnProperty.call(patch, "hideSubtree") ? (patch.hideSubtree ? 1 : 0) : current?.hideSubtree ? 1 : 0,
-		};
-		if (!next.active) {
-			// keep hideSubtree only when hidden
-		} else {
-			next.hideSubtree = 0;
-		}
-		const timestamp = currentIso(now);
-		if (!next.treeId && !next.parentKey && !next.kind && next.active === 1) {
-			db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?").run(src, sid, key);
-			return null;
-		}
-		db.prepare(
-			`INSERT INTO conv_tree_override (source, session_id, node_key, tree_id, parent_key, kind, active, hide_subtree, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(source, session_id, node_key) DO UPDATE SET
-			   tree_id = excluded.tree_id, parent_key = excluded.parent_key, kind = excluded.kind, active = excluded.active, hide_subtree = excluded.hide_subtree, updated_at = excluded.updated_at`,
-		).run(src, sid, String(key), next.treeId, next.parentKey, next.kind, next.active, next.hideSubtree, timestamp);
-		return getTreeNodeOverride(src, sid, key);
+		return transaction(() => {
+			const current = getTopicOverrides(src, sid);
+			const prev = isPlainObject(current.rounds[key]) ? { ...current.rounds[key] } : {};
+			if (Object.prototype.hasOwnProperty.call(patch, "issueId")) {
+				if (patch.issueId == null || !String(patch.issueId).trim()) delete prev.issueId;
+				else prev.issueId = String(patch.issueId).trim().slice(0, 64);
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "excluded")) {
+				if (patch.excluded) prev.excluded = true;
+				else delete prev.excluded;
+			}
+			if (Object.keys(prev).length) current.rounds[key] = prev;
+			else delete current.rounds[key];
+			saveTopicOverrides(src, sid, current);
+			return current.rounds[key] ?? null;
+		});
 	}
 
-	/** 写/改一条树级覆盖（标题 / 人工标记 / 隐藏；全部清空后删除行）。 */
-	function setTreeMetaOverride(source, sessionId, treeId, patch = {}) {
+	/** 设置单个问题的人工覆盖（title / goal / parentId / mergedInto / manual / hidden）；全空时移除。 */
+	function setTopicIssueOverride(source, sessionId, issueId, patch = {}) {
 		assertOpen();
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
-		if (!isNonEmptyString(treeId)) throw new TypeError("treeId 需为非空字符串");
-		const current = db
-			.prepare("SELECT title, manual, hidden FROM conv_tree_meta_override WHERE source = ? AND session_id = ? AND tree_id = ?")
-			.get(src, sid, treeId);
-		const next = {
-			title: Object.prototype.hasOwnProperty.call(patch, "title") ? (patch.title == null ? null : String(patch.title).trim().slice(0, 120) || null) : current?.title ?? null,
-			manual: Object.prototype.hasOwnProperty.call(patch, "manual") ? (patch.manual ? 1 : 0) : current?.manual ?? 0,
-			hidden: Object.prototype.hasOwnProperty.call(patch, "hidden") ? (patch.hidden ? 1 : 0) : current?.hidden ?? 0,
-		};
-		if (!next.title && !next.manual && !next.hidden) {
-			db.prepare("DELETE FROM conv_tree_meta_override WHERE source = ? AND session_id = ? AND tree_id = ?").run(src, sid, treeId);
-			return null;
-		}
-		db.prepare(
-			`INSERT INTO conv_tree_meta_override (source, session_id, tree_id, title, manual, hidden, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(source, session_id, tree_id) DO UPDATE SET
-			   title = excluded.title, manual = excluded.manual, hidden = excluded.hidden, updated_at = excluded.updated_at`,
-		).run(src, sid, treeId, next.title, next.manual, next.hidden, currentIso(now));
-		return { treeId, ...next };
+		if (!isNonEmptyString(issueId)) throw new TypeError("issueId 需为非空字符串");
+		return transaction(() => {
+			const current = getTopicOverrides(src, sid);
+			const prev = isPlainObject(current.issues[issueId]) ? { ...current.issues[issueId] } : {};
+			if (Object.prototype.hasOwnProperty.call(patch, "title")) {
+				if (patch.title == null || !String(patch.title).trim()) delete prev.title;
+				else prev.title = String(patch.title).trim().slice(0, 80);
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "goal")) {
+				if (patch.goal == null || !String(patch.goal).trim()) delete prev.goal;
+				else prev.goal = String(patch.goal).trim().slice(0, 160);
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "parentId")) {
+				if (patch.parentId == null || !String(patch.parentId).trim()) delete prev.parentId;
+				else prev.parentId = String(patch.parentId).trim().slice(0, 64);
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "mergedInto")) {
+				if (patch.mergedInto == null || !String(patch.mergedInto).trim()) delete prev.mergedInto;
+				else prev.mergedInto = String(patch.mergedInto).trim().slice(0, 64);
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "manual")) {
+				if (patch.manual) prev.manual = true;
+				else delete prev.manual;
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "hidden")) {
+				if (patch.hidden) prev.hidden = true;
+				else delete prev.hidden;
+			}
+			if (Object.keys(prev).length) current.issues[issueId] = prev;
+			else delete current.issues[issueId];
+			saveTopicOverrides(src, sid, current);
+			return current.issues[issueId] ?? null;
+		});
 	}
 
-	/**
-	 * 清除人工覆盖：key → 单节点；treeId → 该树相关的节点覆盖与树级覆盖；都不传 → 清空整个会话。
-	 */
-	function clearTreeOverrides(source, sessionId, filter = {}) {
+	/** 清除人工覆盖：key → 单轮；issueId / issueIds / roundKeys → 指定问题子树；都不传 → 清空整会话。 */
+	function clearTopicOverrides(source, sessionId, filter = {}) {
 		assertOpen();
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
 		return transaction(() => {
-			let nodes = 0;
-			let meta = 0;
+			const current = getTopicOverrides(src, sid);
+			let rounds = 0;
+			let issues = 0;
 			if (filter.key) {
-				nodes = db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND node_key = ?").run(src, sid, String(filter.key)).changes;
-			} else if (filter.treeId) {
-				nodes = db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ? AND tree_id = ?").run(src, sid, String(filter.treeId)).changes;
-				meta = db.prepare("DELETE FROM conv_tree_meta_override WHERE source = ? AND session_id = ? AND tree_id = ?").run(src, sid, String(filter.treeId)).changes;
+				if (Object.prototype.hasOwnProperty.call(current.rounds, filter.key)) {
+					delete current.rounds[filter.key];
+					rounds = 1;
+				}
+			} else if (filter.issueId || Array.isArray(filter.issueIds) || Array.isArray(filter.roundKeys)) {
+				const issueSet = new Set(Array.isArray(filter.issueIds) ? filter.issueIds : []);
+				if (filter.issueId) issueSet.add(String(filter.issueId));
+				const roundSet = new Set(Array.isArray(filter.roundKeys) ? filter.roundKeys : []);
+				for (const id of issueSet) {
+					if (Object.prototype.hasOwnProperty.call(current.issues, id)) {
+						delete current.issues[id];
+						issues++;
+					}
+				}
+				for (const [k, ov] of Object.entries(current.rounds)) {
+					if (roundSet.has(k) || (ov?.issueId && issueSet.has(ov.issueId))) {
+						delete current.rounds[k];
+						rounds++;
+					}
+				}
 			} else {
-				nodes = db.prepare("DELETE FROM conv_tree_override WHERE source = ? AND session_id = ?").run(src, sid).changes;
-				meta = db.prepare("DELETE FROM conv_tree_meta_override WHERE source = ? AND session_id = ?").run(src, sid).changes;
+				rounds = Object.keys(current.rounds).length;
+				issues = Object.keys(current.issues).length;
+				current.rounds = {};
+				current.issues = {};
 			}
-			return { nodes, meta };
+			saveTopicOverrides(src, sid, current);
+			return { rounds, issues };
 		});
 	}
 
-	function getTopicTrees(source, sessionId) {
+	// ---------------------------------------------------------------- 问题树拆分任务与临时对话
+
+	const SPLIT_JOB_STATUSES = new Set(["running", "paused", "ready", "done", "cancelled", "interrupted"]);
+	const SPLIT_TRACE_MAX_CHARS = 200_000;
+	const SPLIT_JOB_LIMIT_MAX = 200;
+
+	function splitJobRows(where, params, limit) {
+		return db
+			.prepare(
+				`SELECT job_id AS jobId, source, session_id AS sessionId, mode, model, batch_size AS batchSize,
+				        allow_extra_context AS allowExtraContext, thinking, status, stage, pause_reason AS pauseReason,
+				        error, processed, total, batches, trees, issues, tokens_in AS tokensIn, tokens_out AS tokensOut,
+				        cost, started_at AS startedAt, finished_at AS finishedAt, updated_at AS updatedAt
+				 FROM problem_split_job${where} ORDER BY started_at DESC LIMIT ?`,
+			)
+			.all(...params, limit)
+			.map((row) => ({
+				...row,
+				batchSize: Number(row.batchSize) || 25,
+				allowExtraContext: row.allowExtraContext === 1,
+				processed: Number(row.processed) || 0,
+				total: Number(row.total) || 0,
+				batches: Number(row.batches) || 0,
+				trees: Number(row.trees) || 0,
+				issues: Number(row.issues) || 0,
+				tokensIn: Number(row.tokensIn) || 0,
+				tokensOut: Number(row.tokensOut) || 0,
+				cost: Number(row.cost) || 0,
+			}));
+	}
+
+	/** 写入/更新一次拆分任务（运行中每次状态变化都会更新）。 */
+	function saveSplitJob(job) {
+		assertOpen();
+		if (!isPlainObject(job)) throw new TypeError("split job 需为对象");
+		const jobId = String(job.jobId ?? "");
+		if (!jobId) throw new TypeError("split job 缺少 jobId");
+		const status = String(job.status ?? "running");
+		if (!SPLIT_JOB_STATUSES.has(status)) throw new TypeError(`split job 状态非法：${status}`);
+		const timestamp = currentIso(now);
+		const startedAt = typeof job.startedAt === "string" && job.startedAt ? job.startedAt : timestamp;
+		const finishedAt = typeof job.finishedAt === "string" && job.finishedAt ? job.finishedAt : null;
+		db.prepare(
+			`INSERT INTO problem_split_job (job_id, source, session_id, mode, model, batch_size, allow_extra_context, thinking,
+			   status, stage, pause_reason, error, processed, total, batches, trees, issues, tokens_in, tokens_out, cost,
+			   started_at, finished_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(job_id) DO UPDATE SET
+			   mode = excluded.mode, model = excluded.model, batch_size = excluded.batch_size,
+			   allow_extra_context = excluded.allow_extra_context, thinking = excluded.thinking,
+			   status = excluded.status, stage = excluded.stage, pause_reason = excluded.pause_reason,
+			   error = excluded.error, processed = excluded.processed, total = excluded.total,
+			   batches = excluded.batches, trees = excluded.trees, issues = excluded.issues,
+			   tokens_in = excluded.tokens_in, tokens_out = excluded.tokens_out, cost = excluded.cost,
+			   started_at = excluded.started_at, finished_at = excluded.finished_at, updated_at = excluded.updated_at`,
+		).run(
+			jobId,
+			normalizeSource(job.source),
+			normalizeSessionId(job.sessionId),
+			String(job.mode ?? "full"),
+			String(job.model ?? ""),
+			Math.max(1, Math.floor(Number(job.batchSize) || 25)),
+			job.allowExtraContext ? 1 : 0,
+			typeof job.thinking === "string" && job.thinking ? job.thinking : null,
+			status,
+			String(job.stage ?? status),
+			typeof job.pauseReason === "string" && job.pauseReason ? job.pauseReason : null,
+			typeof job.error === "string" && job.error ? job.error.slice(0, 2000) : null,
+			Math.max(0, Math.floor(Number(job.processed) || 0)),
+			Math.max(0, Math.floor(Number(job.total) || 0)),
+			Math.max(0, Math.floor(Number(job.batches) || 0)),
+			Math.max(0, Math.floor(Number(job.trees) || 0)),
+			Math.max(0, Math.floor(Number(job.issues) || 0)),
+			Math.max(0, Math.floor(Number(job.tokensIn) || 0)),
+			Math.max(0, Math.floor(Number(job.tokensOut) || 0)),
+			Math.max(0, Number(job.cost) || 0),
+			startedAt,
+			finishedAt,
+			timestamp,
+		);
+		return { ...job, jobId, updatedAt: timestamp };
+	}
+
+	/** 读取单个任务；`traceCount` 用于判断临时对话是否已被清理。 */
+	function getSplitJob(jobId) {
+		assertOpen();
+		const id = String(jobId ?? "");
+		if (!id) return null;
+		const [row] = splitJobRows(" WHERE job_id = ?", [id], 1);
+		if (!row) return null;
+		const count = db.prepare("SELECT COUNT(1) AS n FROM problem_split_trace WHERE job_id = ?").get(id);
+		return { ...row, traceCount: Number(count?.n) || 0 };
+	}
+
+	/** 某会话的拆分历史（进行中/暂停/完成都包含），新的在前。 */
+	function listSplitJobs(source, sessionId, { limit = 20 } = {}) {
 		assertOpen();
 		const src = normalizeSource(source);
 		const sid = normalizeSessionId(sessionId);
-		const treeRows = db
-			.prepare("SELECT tree_id AS id, title, order_index AS orderIndex, root_key AS rootKey, algo_version AS version, model, created_at AS createdAt FROM conv_tree WHERE source = ? AND session_id = ? ORDER BY order_index ASC")
-			.all(src, sid);
-		if (!treeRows.length) return { trees: [], version: null, model: null, updatedAt: null };
-		const nodeRows = db
-			.prepare("SELECT tree_id AS treeId, node_key AS key, parent_key AS parent, q_index AS qIndex, kind, label, score FROM conv_tree_node WHERE source = ? AND session_id = ? ORDER BY q_index ASC")
-			.all(src, sid);
-		const byTree = new Map();
-		for (const row of nodeRows) {
-			if (!byTree.has(row.treeId)) byTree.set(row.treeId, []);
-			byTree.get(row.treeId).push({ key: row.key, parent: row.parent ?? null, qIndex: row.qIndex, kind: row.kind, label: row.label, score: row.score });
-		}
-		const trees = treeRows.map((row) => ({
-			id: row.id,
-			title: row.title,
-			rootKey: row.rootKey,
-			orderIndex: row.orderIndex,
-			nodes: byTree.get(row.id) ?? [],
+		const capped = Math.min(SPLIT_JOB_LIMIT_MAX, Math.max(1, Math.floor(Number(limit) || 20)));
+		return splitJobRows(" WHERE source = ? AND session_id = ?", [src, sid], capped);
+	}
+
+	/** 裁剪过大的对话行：保留结构与预览，超出部分标 truncated。 */
+	function clampSplitTracePayload(payload) {
+		const text = jsonText(payload, "split trace");
+		if (text.length <= SPLIT_TRACE_MAX_CHARS) return { payloadJson: text, truncated: false };
+		const clip = (value, max) => (typeof value === "string" && value.length > max ? `${value.slice(0, max)}\n…（已截断 ${value.length - max} 字）` : value);
+		const next = {
+			...payload,
+			thinking: clip(payload.thinking, 40_000),
+			text: clip(payload.text, 60_000),
+			tools: Array.isArray(payload.tools)
+				? payload.tools.slice(-40).map((tool) => ({
+						...tool,
+						argsPreview: clip(tool?.argsPreview, 4_000),
+						resultPreview: clip(tool?.resultPreview, 4_000),
+					}))
+				: [],
+			truncated: true,
+		};
+		const clipped = jsonText(next, "split trace");
+		return { payloadJson: clipped.length <= SPLIT_TRACE_MAX_CHARS ? clipped : jsonText({ ...next, thinking: "", tools: [], truncated: true }, "split trace"), truncated: true };
+	}
+
+	/** 写入/覆盖一行拆分对话（同一批同一尝试反复覆盖，直到批次结束）。 */
+	function upsertSplitTrace(jobId, entry) {
+		assertOpen();
+		const id = String(jobId ?? "");
+		if (!id) throw new TypeError("split trace 缺少 jobId");
+		const seq = Math.floor(Number(entry?.seq));
+		if (!Number.isInteger(seq) || seq < 1) throw new TypeError("split trace 缺少 seq");
+		const payload = isPlainObject(entry?.payload) ? entry.payload : {};
+		const { payloadJson } = clampSplitTracePayload(payload);
+		const timestamp = currentIso(now);
+		db.prepare(
+			`INSERT INTO problem_split_trace (job_id, seq, batch_no, attempt, payload_json, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(job_id, seq) DO UPDATE SET
+			   batch_no = excluded.batch_no, attempt = excluded.attempt,
+			   payload_json = excluded.payload_json`,
+		).run(id, seq, Math.max(0, Math.floor(Number(entry?.batchNo) || 0)), Math.max(1, Math.floor(Number(entry?.attempt) || 1)), payloadJson, timestamp);
+		return { jobId: id, seq, updatedAt: timestamp };
+	}
+
+	/** 读取某任务第 after 条之后的对话行（前端增量轮询）。 */
+	function listSplitTrace(jobId, { after = 0, limit = 200 } = {}) {
+		assertOpen();
+		const id = String(jobId ?? "");
+		if (!id) return [];
+		const from = Math.max(0, Math.floor(Number(after) || 0));
+		const count = Math.min(500, Math.max(1, Math.floor(Number(limit) || 200)));
+		const rows = db
+			.prepare(
+				"SELECT seq, batch_no AS batchNo, attempt, payload_json AS payloadJson, created_at AS createdAt FROM problem_split_trace WHERE job_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+			)
+			.all(id, from, count);
+		return rows.map((row) => ({
+			seq: Number(row.seq),
+			batchNo: Number(row.batchNo) || 0,
+			attempt: Number(row.attempt) || 1,
+			payload: parseJson(row.payloadJson, {}),
+			createdAt: row.createdAt,
 		}));
-		return { trees, version: treeRows[0].version, model: treeRows[0].model, updatedAt: treeRows[0].createdAt };
+	}
+
+	/** 清理某任务的临时对话（确认覆盖/直接落库/丢弃草稿时调用）。 */
+	function deleteSplitTrace(jobId) {
+		assertOpen();
+		const result = db.prepare("DELETE FROM problem_split_trace WHERE job_id = ?").run(String(jobId ?? ""));
+		return { jobId: String(jobId ?? ""), removed: Number(result.changes) || 0 };
+	}
+
+	/** 服务启动时：上次进程留下的未结束任务已无执行环境（内存 working 丢失），统一标为 interrupted。 */
+	function markInterruptedSplitJobs() {
+		assertOpen();
+		const timestamp = currentIso(now);
+		const result = db
+			.prepare(
+				"UPDATE problem_split_job SET status = 'interrupted', stage = 'interrupted', updated_at = ? WHERE status IN ('running', 'paused', 'ready')",
+			)
+			.run(timestamp);
+		return { updated: Number(result.changes) || 0, updatedAt: timestamp };
 	}
 
 	// ---------------------------------------------------------------- 知识库（笔记＝轨迹内容的完整副本，存 SQLite；目录为一级）
@@ -1308,12 +1532,20 @@ function createStateApi({ db, path, agentDir, chatDir, settingsPath, now, log })
 		promoteContext,
 		listKnowledge,
 		getKnowledgeNote,
-		replaceTopicTrees,
-		getTopicTrees,
-		getTreeOverrides,
-		setTreeNodeOverride,
-		setTreeMetaOverride,
-		clearTreeOverrides,
+		saveTopicTree,
+		getTopicTree,
+		getTopicOverrides,
+		saveTopicOverrides,
+		setTopicRoundOverride,
+		setTopicIssueOverride,
+		clearTopicOverrides,
+		saveSplitJob,
+		getSplitJob,
+		listSplitJobs,
+		upsertSplitTrace,
+		listSplitTrace,
+		deleteSplitTrace,
+		markInterruptedSplitJobs,
 		createKnowledgeCollection,
 		renameKnowledgeCollection,
 		deleteKnowledgeCollection,

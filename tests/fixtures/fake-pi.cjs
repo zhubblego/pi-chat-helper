@@ -57,6 +57,11 @@ trace(`spawn:${args.join(" ")}`);
 trace(
 	`env:${process.env.PI_CHAT_SOURCE ?? ""}|${process.env.PI_CHAT_SESSION_ID ?? ""}|${process.env.PI_CHAT_TRAJECTORY_FILE ?? ""}|${process.env.PI_CHAT_CONTEXT_FILE ?? ""}|${process.env.PI_CHAT_STATE_DB ?? ""}`,
 );
+if (process.env.PI_PROBLEM_EXPECTED_QS || process.env.PI_PROBLEM_ALLOW_EXTRA_CONTEXT) {
+	trace(
+		`problem-env:qs=${process.env.PI_PROBLEM_EXPECTED_QS ?? ""}|extra=${process.env.PI_PROBLEM_ALLOW_EXTRA_CONTEXT ?? ""}|source=${process.env.PI_PROBLEM_SOURCE ?? ""}|session=${process.env.PI_PROBLEM_SESSION_ID ?? ""}`,
+	);
+}
 
 /** 测试技能目录：FAKE_PI_SKILL_DIR 下按 name/SKILL.md 布局。 */
 const skillRoot = process.env.FAKE_PI_SKILL_DIR ?? "/tmp/fake-skills";
@@ -158,6 +163,72 @@ function streamPrompt(command) {
 	clearTimers();
 	isStreaming = true;
 	const message = String(command.message ?? "");
+	if (process.env.FAKE_PI_PROBLEM_MODE) {
+		const mode = process.env.FAKE_PI_PROBLEM_MODE;
+		const qs = (process.env.PI_PROBLEM_EXPECTED_QS ?? "")
+			.split(",")
+			.map((s) => Number(s.trim()))
+			.filter((n) => Number.isInteger(n) && n >= 1);
+		const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+		later(() => {
+			clearTimers();
+			isStreaming = false;
+			const fakeUsage = { input: 300, output: 120, cacheRead: 0, totalTokens: 420, cost: { total: 0.002 } };
+			if (mode === "tool") {
+				const ops = [
+					{ op: "create", id: "N1", title: "延迟排查", goal: "降低直播延迟", parent: null },
+					...(qs.length > 1 ? [{ op: "create", id: "N2", title: "虚拟时钟", goal: "同步时间轴", parent: "N1" }] : []),
+					...qs.map((q, idx) => ({ op: "assign", q, issue: idx === 0 || qs.length <= 1 ? "N1" : "N2" })),
+				];
+				emit({
+					type: "tool_execution_end",
+					toolCallId: "call_submit_1",
+					toolName: "submit_problem_ops",
+					result: { content: [{ type: "text", text: '{"ok":true}' }], details: { accepted: true, ops } },
+					isError: false,
+				});
+				emit({
+					type: "agent_end",
+					messages: [
+						{ role: "assistant", content: [{ type: "text", text: "已提交" }], stopReason: "stop", durationMs: 12, usage: fakeUsage },
+					],
+					willRetry: false,
+				});
+				return;
+			}
+			if (mode === "text-json") {
+				const ops = [
+					{ op: "create", temp_id: "N1", title: "后台布局", parent_id: null },
+					...qs.map((q) => ({ op: "assign", round: `#${q}`, issue_id: "N1" })),
+				];
+				emit({
+					type: "agent_end",
+					messages: [
+						{
+							role: "assistant",
+							content: [{ type: "text", text: `<think>分析中</think>\n\`\`\`json\n${JSON.stringify({ ops })}\n\`\`\`` }],
+							stopReason: "stop",
+							durationMs: 12,
+							usage: fakeUsage,
+						},
+					],
+					willRetry: false,
+				});
+				return;
+			}
+			if (mode === "garbage") {
+				emit({
+					type: "agent_end",
+					messages: [
+						{ role: "assistant", content: [{ type: "text", text: "抱歉我无法输出 JSON" }], stopReason: "stop", durationMs: 10, usage: fakeUsage },
+					],
+					willRetry: false,
+				});
+				return;
+			}
+		}, 10);
+		return;
+	}
 	const thinking = message.includes("think");
 	const withTool = message.includes("tool");
 	const approve = message.includes("approve");

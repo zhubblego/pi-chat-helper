@@ -36,32 +36,20 @@ import { forwardToConsole } from "./console-forward.mjs";
 import { listSessions, findSession, dropSessionCache, DEFAULT_SESSIONS_ROOT, LIVE_WINDOW_MS } from "./sessions.mjs";
 import { listCodexSessions, readCodexSession, readGuardianApproval, DEFAULT_CODEX_ROOT } from "./codex.mjs";
 import { scanToolOrigins } from "./tool-origins.mjs";
-import { splitTopicTrees, TOPIC_TREE_VERSION } from "./topic-tree.mjs";
-import { applyTreeOverrides, validateNodeOverride, ROOT_PARENT } from "./tree-overrides.mjs";
-
-/** 主题拆分任务（只在内存；取消即丢弃，成功才在一个事务里落库）。 */
-const treeJobs = new Map();
-const TREE_JOB_TTL_MS = 5 * 60_000;
-
-function treeJobSnapshot(job) {
-	return {
-		jobId: job.id,
-		status: job.status,
-		stage: job.stage,
-		processed: job.processed,
-		total: job.total,
-		trees: job.status === "done" ? job.result?.trees ?? 0 : job.status === "ready" ? job.split?.trees?.length ?? 0 : null,
-		existing: job.existing ?? 0,
-		model: job.model,
-		error: job.error ?? null,
-	};
-}
-
-function pruneTreeJobs(nowMs = Date.now()) {
-	for (const [id, job] of treeJobs) {
-		if (job.finishedAt && nowMs - job.finishedAt > TREE_JOB_TTL_MS) treeJobs.delete(id);
-	}
-}
+import {
+	PROBLEM_TREE_VERSION,
+	DEFAULT_BATCH_SIZE,
+	clampBatchSize,
+	extractQuestions,
+	estimateRun,
+} from "./problem-tree.mjs";
+import {
+	applyProblemOverrides,
+	validateRoundOverride,
+	validateIssueOverride,
+	ROOT_PARENT,
+} from "./problem-overrides.mjs";
+import { createProblemRunner, isValidSplitModel, isValidSplitThinking } from "./problem-runner.mjs";
 
 /**
  * 设置对话框用的模型列表：读 <agentDir>/models.json（providers[*].models），
@@ -89,7 +77,19 @@ export function listConfiguredModels(agentDir) {
 		const key = `${provider}\u0000${id}`;
 		if (seen.has(key)) return;
 		seen.add(key);
-		out.push({ provider, id, name: typeof model.name === "string" && model.name ? model.name : id, reasoning: model.reasoning === true });
+		out.push({
+			provider,
+			id,
+			name: typeof model.name === "string" && model.name ? model.name : id,
+			reasoning: model.reasoning === true,
+			cost:
+				model?.cost && typeof model.cost === "object"
+					? {
+							input: Number(model.cost.input) || 0,
+							output: Number(model.cost.output) || 0,
+						}
+					: null,
+		});
 	};
 	const providerNames = new Set();
 	for (const [provider, conf] of Object.entries(providers ?? {})) {
@@ -327,6 +327,15 @@ export function createTrajectoryServer(options) {
 			});
 	}
 	const consolesDir = resolve(options.consolesDir ?? consolesDirFor(agentDir));
+	// 上次进程留下的「运行中」任务已经没有执行环境，统一标为 interrupted，避免状态框显示僵尸运行
+	if (stateDb?.capabilities?.ok) {
+		try {
+			const marked = stateDb.markInterruptedSplitJobs();
+			if (marked?.updated) log(`[trajectory] 标记 ${marked.updated} 个遗留拆分任务为已中断`);
+		} catch (err) {
+			log(`[trajectory] 标记遗留拆分任务失败：${err.message}`);
+		}
+	}
 
 	/** 分离模式裁剪通道：进程内 hooks 缺席时，sessionFile 命中的活控制台声明了 crop 能力即走桥。 */
 	function bridgeCropRecord(sessionFile) {
@@ -674,12 +683,48 @@ export function createTrajectoryServer(options) {
 		"/api/chat/forward",
 	]);
 
-	/** 主题树读取：底稿 + 人工覆盖层，供 GET 与写接口复用。 */
+	const problemRunner = stateDb?.capabilities?.ok
+		? createProblemRunner({
+				stateDb,
+				pi: piBin,
+				hostEntry: options.hostEntry,
+				probePi: options.problemProbePi,
+				runBatch: options.problemRunBatch,
+				batchTimeoutMs: options.problemBatchTimeoutMs,
+				log,
+			})
+		: null;
+
+	const findModelCost = (modelRef) => {
+		if (!modelRef || !agentDir) return null;
+		const slash = modelRef.indexOf("/");
+		if (slash <= 0) return null;
+		const provider = modelRef.slice(0, slash);
+		const id = modelRef.slice(slash + 1);
+		const listed = listConfiguredModels(agentDir).models;
+		const hit = listed.find((item) => item.provider === provider && item.id === id);
+		return hit?.cost ?? null;
+	};
+
+	/** 问题树读取：底稿 + 人工覆盖层，直接输出前端主题视图结构，供 GET 与写接口复用。 */
 	const topicTreePayload = (sourceId, treeSession) => {
-		const base = stateDb.getTopicTrees(sourceId, treeSession);
-		const overrides = stateDb.getTreeOverrides(sourceId, treeSession);
-		const applied = applyTreeOverrides(base, overrides);
-		return { ...applied, currentVersion: TOPIC_TREE_VERSION, overrideCount: { nodes: overrides.nodes.length, meta: overrides.meta.length } };
+		const base = stateDb.getTopicTree(sourceId, treeSession);
+		const overrides = stateDb.getTopicOverrides(sourceId, treeSession);
+		const applied = applyProblemOverrides(base, overrides);
+		const activeJob = problemRunner?.getSessionActiveJob(sourceId, treeSession) ?? null;
+		return {
+			version: applied.version,
+			currentVersion: PROBLEM_TREE_VERSION,
+			model: applied.model,
+			batchSize: applied.batchSize,
+			stats: applied.stats,
+			updatedAt: applied.updatedAt,
+			trees: applied.trees,
+			excluded: applied.excluded,
+			staleOverrides: applied.staleOverrides,
+			overrideCount: applied.overrideCount,
+			activeJob,
+		};
 	};
 
 	const server = createServer(async (req, res) => {
@@ -696,10 +741,11 @@ export function createTrajectoryServer(options) {
 			const isKnowledgeWrite = pathname === "/api/knowledge/collection" || pathname === "/api/knowledge/note";
 			const isTreeWrite =
 				pathname === "/api/trees/split" ||
+				pathname === "/api/trees/split/continue" ||
 				pathname === "/api/trees/cancel" ||
 				pathname === "/api/trees/commit" ||
-				pathname === "/api/trees/node" ||
-				pathname === "/api/trees/meta" ||
+				pathname === "/api/trees/round" ||
+				pathname === "/api/trees/issue" ||
 				pathname === "/api/trees/reset";
 			const gate = requestGate(
 				req,
@@ -774,8 +820,103 @@ export function createTrajectoryServer(options) {
 				}
 				return;
 			}
-			if (pathname === "/api/trees/node") {
-				// 人工修正：改父 / 移树 / 改 kind / 移出主题（PATCH）；恢复单节点（DELETE）
+			if (pathname === "/api/trees/quote") {
+				// 问题树静态报价：复用 getProjection 缓存，不调用模型
+				if (req.method !== "GET" && req.method !== "HEAD") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				const src = sourceParam(url);
+				if (src.error) {
+					sendJson(res, 400, { error: src.error });
+					return;
+				}
+				const sessionId = url.searchParams.get("session") ?? "";
+				if (!sessionId) {
+					sendJson(res, 400, { error: "缺少 session" });
+					return;
+				}
+				let session;
+				try {
+					session = resolveSession(readSessions(src.id), sessionId);
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+					return;
+				}
+				if (!session) {
+					sendJson(res, 404, { error: "会话不存在（可能已被删除或列表已刷新）" });
+					return;
+				}
+				try {
+					const prefs = stateDb.getGlobalPrefs().global ?? {};
+					const modelParam = url.searchParams.get("model");
+					const model = typeof modelParam === "string" && modelParam ? modelParam : typeof prefs.treeSplitModel === "string" ? prefs.treeSplitModel : "";
+					const batchSize = clampBatchSize(url.searchParams.get("batchSize") ?? prefs.treeSplitBatchSize ?? DEFAULT_BATCH_SIZE);
+					const extraParam = url.searchParams.get("allowExtraContext");
+					const allowExtraContext =
+						extraParam !== null
+							? extraParam === "1" || extraParam === "true"
+							: prefs.treeSplitExtraContext === true;
+					const thinkingParam = url.searchParams.get("thinking");
+					const thinking = isValidSplitThinking(thinkingParam)
+						? thinkingParam
+						: isValidSplitThinking(prefs.treeSplitThinking)
+							? prefs.treeSplitThinking
+							: "off";
+
+					const entry = getProjection(session, src.id);
+					const allQuestions = extractQuestions(entry.full ?? entry.light);
+					const existing = stateDb.getTopicTree(src.id, sessionId);
+					const existingTrees = existing.issues.filter((i) => !i.parentId).length;
+					const lastIdx = existing.lastKey ? allQuestions.findIndex((q) => q.key === existing.lastKey) : -1;
+					const incrementalQuestions = existing.issues.length > 0 && lastIdx >= 0 ? allQuestions.slice(lastIdx + 1) : [];
+					const canIncremental = incrementalQuestions.length > 0;
+					const requestedMode = url.searchParams.get("mode");
+					const mode = requestedMode === "full" ? "full" : requestedMode === "incremental" && canIncremental ? "incremental" : canIncremental ? "incremental" : "full";
+
+					const price = findModelCost(model);
+					const priceOpts = {
+						pricePerMillionIn: price?.input ?? null,
+						pricePerMillionOut: price?.output ?? null,
+					};
+					const fullEstimate = estimateRun(allQuestions, { batchSize, allowExtraContext, ...priceOpts });
+					const incrementalEstimate = canIncremental
+						? estimateRun(incrementalQuestions, {
+								batchSize,
+								allowExtraContext,
+								existingIssuesCount: existing.issues.length,
+								...priceOpts,
+							})
+						: null;
+					const activeEstimate = mode === "incremental" && incrementalEstimate ? incrementalEstimate : fullEstimate;
+
+					sendJson(res, 200, {
+						model,
+						modelMissing: !isValidSplitModel(model),
+						batchSize,
+						allowExtraContext,
+						thinking,
+						mode,
+						existingTrees,
+						canIncremental,
+						incrementalRounds: incrementalQuestions.length,
+						totalRounds: allQuestions.length,
+						...activeEstimate,
+						fullEstimate,
+						incrementalEstimate,
+						activeJob: problemRunner?.getSessionActiveJob(src.id, sessionId) ?? null,
+					});
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/round") {
+				// 轮次级人工修正：改归属 / 拆为新问题 / 移出主题（PATCH）；恢复单轮（DELETE）
 				if (req.method !== "PATCH" && req.method !== "DELETE") {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
@@ -800,17 +941,17 @@ export function createTrajectoryServer(options) {
 				}
 				try {
 					if (req.method === "DELETE") {
-						const cleared = stateDb.clearTreeOverrides(sourceId, sessionId, { key });
+						const cleared = stateDb.clearTopicOverrides(sourceId, sessionId, { key });
 						sendJson(res, 200, { ok: true, cleared, ...topicTreePayload(sourceId, sessionId) });
 						return;
 					}
-					const base = stateDb.getTopicTrees(sourceId, sessionId);
-					if (!base.trees.length) {
+					const base = stateDb.getTopicTree(sourceId, sessionId);
+					if (!base.rounds.length) {
 						sendJson(res, 409, { error: "尚未拆分主题，无法人工调整" });
 						return;
 					}
 					const patch = {};
-					for (const field of ["parentKey", "treeId", "kind", "active", "hideSubtree"]) {
+					for (const field of ["issueId", "excluded", "newIssue"]) {
 						if (Object.prototype.hasOwnProperty.call(body, field)) patch[field] = body[field];
 					}
 					const allowed = new Set(["source", "sessionId", "session", "key", ...Object.keys(patch)]);
@@ -822,24 +963,39 @@ export function createTrajectoryServer(options) {
 						sendJson(res, 400, { error: "没有要修改的字段" });
 						return;
 					}
-					if (patch.treeId === "__new__") patch.treeId = `manual-${Date.now().toString(36)}`;
-					const checked = validateNodeOverride(base, { key, ...patch });
+					const overrides = stateDb.getTopicOverrides(sourceId, sessionId);
+					const effective = applyProblemOverrides(base, overrides);
+					const checkFlat = { issues: effective.flat.issues, rounds: effective.allRounds };
+					const checked = validateRoundOverride(checkFlat, { key, ...patch });
 					if (!checked.ok) {
 						sendJson(res, 400, { error: `人工调整不合法：${checked.reason}`, reason: checked.reason });
 						return;
 					}
-					// 显式 parentKey:null = 挂成根；DB 的 NULL 表示跟随底稿，需用哨兵区分
-					if (Object.prototype.hasOwnProperty.call(patch, "parentKey") && patch.parentKey == null) patch.parentKey = ROOT_PARENT;
-					const stored = stateDb.setTreeNodeOverride(sourceId, sessionId, key, patch);
-					sendJson(res, 200, { ok: true, override: stored, ...topicTreePayload(sourceId, sessionId) });
+					if (patch.newIssue) {
+						const newId = `M${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+						const pid = patch.newIssue.parentId ? String(patch.newIssue.parentId).trim() : ROOT_PARENT;
+						stateDb.setTopicIssueOverride(sourceId, sessionId, newId, {
+							title: String(patch.newIssue.title).trim(),
+							goal: typeof patch.newIssue.goal === "string" ? patch.newIssue.goal.trim() : "",
+							parentId: pid,
+							manual: true,
+						});
+						stateDb.setTopicRoundOverride(sourceId, sessionId, key, { issueId: newId, excluded: false });
+					} else {
+						const roundPatch = {};
+						if (Object.prototype.hasOwnProperty.call(patch, "issueId")) roundPatch.issueId = patch.issueId;
+						if (Object.prototype.hasOwnProperty.call(patch, "excluded")) roundPatch.excluded = patch.excluded;
+						stateDb.setTopicRoundOverride(sourceId, sessionId, key, roundPatch);
+					}
+					sendJson(res, 200, { ok: true, ...topicTreePayload(sourceId, sessionId) });
 				} catch (err) {
 					sendJson(res, 400, { error: err.message });
 				}
 				return;
 			}
-			if (pathname === "/api/trees/meta") {
-				// 人工修正：重命名 / 隐藏主题
-				if (req.method !== "PATCH") {
+			if (pathname === "/api/trees/issue") {
+				// 问题级人工修正：重命名 / 改目标 / 改父问题 / 合并 / 隐藏（PATCH）；恢复单个问题（DELETE）
+				if (req.method !== "PATCH" && req.method !== "DELETE") {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
 				}
@@ -856,33 +1012,58 @@ export function createTrajectoryServer(options) {
 				}
 				const sourceId = typeof body?.source === "string" ? body.source : "";
 				const sessionId = typeof body?.sessionId === "string" ? body.sessionId : typeof body?.session === "string" ? body.session : "";
-				const treeId = typeof body?.treeId === "string" ? body.treeId : "";
-				if (!sourceId || !sessionId || !treeId) {
-					sendJson(res, 400, { error: "缺少 source、sessionId 或 treeId" });
-					return;
-				}
-				if (Object.prototype.hasOwnProperty.call(body, "title") && body.title != null && typeof body.title !== "string") {
-					sendJson(res, 400, { error: "title 必须是字符串" });
-					return;
-				}
-				if (Object.prototype.hasOwnProperty.call(body, "hidden") && typeof body.hidden !== "boolean") {
-					sendJson(res, 400, { error: "hidden 必须是布尔值" });
+				const issueId = typeof body?.issueId === "string" ? body.issueId : "";
+				if (!sourceId || !sessionId || !issueId) {
+					sendJson(res, 400, { error: "缺少 source、sessionId 或 issueId" });
 					return;
 				}
 				try {
-					const payload = topicTreePayload(sourceId, sessionId);
-					if (!payload.trees.some((tree) => tree.id === treeId)) {
-						sendJson(res, 404, { error: "主题不存在" });
+					if (req.method === "DELETE") {
+						const cleared = stateDb.clearTopicOverrides(sourceId, sessionId, { issueId });
+						sendJson(res, 200, { ok: true, cleared, ...topicTreePayload(sourceId, sessionId) });
+						return;
+					}
+					const base = stateDb.getTopicTree(sourceId, sessionId);
+					if (!base.issues.length) {
+						sendJson(res, 409, { error: "尚未拆分主题，无法人工调整" });
 						return;
 					}
 					const patch = {};
-					if (Object.prototype.hasOwnProperty.call(body, "title")) patch.title = body.title;
-					if (Object.prototype.hasOwnProperty.call(body, "hidden")) patch.hidden = body.hidden;
+					for (const field of ["title", "goal", "parentId", "mergedInto", "hidden"]) {
+						if (Object.prototype.hasOwnProperty.call(body, field)) patch[field] = body[field];
+					}
+					const allowed = new Set(["source", "sessionId", "session", "issueId", ...Object.keys(patch)]);
+					if (Object.keys(body).some((field) => !allowed.has(field))) {
+						sendJson(res, 400, { error: "包含未知字段" });
+						return;
+					}
 					if (!Object.keys(patch).length) {
 						sendJson(res, 400, { error: "没有要修改的字段" });
 						return;
 					}
-					stateDb.setTreeMetaOverride(sourceId, sessionId, treeId, patch);
+					const overrides = stateDb.getTopicOverrides(sourceId, sessionId);
+					const effective = applyProblemOverrides(base, overrides);
+					// 允许对已被隐藏的问题取消隐藏（hidden: false）
+					const knownIssues = [...effective.flat.issues];
+					if (!knownIssues.some((i) => i.id === issueId)) {
+						const baseHit = base.issues.find((i) => i.id === issueId);
+						const ovHit = overrides.issues[issueId];
+						if (baseHit || ovHit) knownIssues.push(baseHit ?? { id: issueId, parentId: null, title: ovHit.title ?? issueId });
+					}
+					const validatePatch = { issueId, ...patch };
+					if (Object.prototype.hasOwnProperty.call(validatePatch, "parentId") && validatePatch.parentId === null) {
+						validatePatch.parentId = ROOT_PARENT;
+					}
+					const checked = validateIssueOverride({ issues: knownIssues, rounds: effective.allRounds }, validatePatch);
+					if (!checked.ok) {
+						sendJson(res, 400, { error: `人工调整不合法：${checked.reason}`, reason: checked.reason });
+						return;
+					}
+					const storePatch = { ...patch };
+					if (Object.prototype.hasOwnProperty.call(storePatch, "parentId") && storePatch.parentId === null) {
+						storePatch.parentId = ROOT_PARENT;
+					}
+					stateDb.setTopicIssueOverride(sourceId, sessionId, issueId, storePatch);
 					sendJson(res, 200, { ok: true, ...topicTreePayload(sourceId, sessionId) });
 				} catch (err) {
 					sendJson(res, 400, { error: err.message });
@@ -890,7 +1071,7 @@ export function createTrajectoryServer(options) {
 				return;
 			}
 			if (pathname === "/api/trees/reset") {
-				// 恢复自动：按 key / treeId 清除人工覆盖；都不传则清空整个会话
+				// 恢复自动：按 key / issueId 清除人工覆盖；都不传则清空整个会话
 				if (req.method !== "POST") {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
@@ -915,22 +1096,31 @@ export function createTrajectoryServer(options) {
 				try {
 					let cleared;
 					if (typeof body.key === "string" && body.key) {
-						cleared = stateDb.clearTreeOverrides(sourceId, sessionId, { key: body.key });
-					} else if (typeof body.treeId === "string" && body.treeId) {
-						// 恢复整棵树：先按该树当前节点逐个清覆盖（含只改父的），再清 tree_id 与树级覆盖
+						cleared = stateDb.clearTopicOverrides(sourceId, sessionId, { key: body.key });
+					} else if (typeof body.issueId === "string" && body.issueId) {
 						const payload = topicTreePayload(sourceId, sessionId);
-						const tree = payload.trees.find((item) => item.id === body.treeId);
-						cleared = { nodes: 0, meta: 0 };
-						for (const node of tree?.nodes ?? []) {
-							const one = stateDb.clearTreeOverrides(sourceId, sessionId, { key: node.key });
-							cleared.nodes += one.nodes;
-							cleared.meta += one.meta;
+						const targetTree = payload.trees.find((t) => t.id === body.issueId || (t.issues ?? []).some((i) => i.id === body.issueId));
+						const issueIds = new Set([body.issueId]);
+						const roundKeys = [];
+						if (targetTree) {
+							// 收集 target 及其全部后代子问题与所属轮次
+							let changed = true;
+							while (changed) {
+								changed = false;
+								for (const item of targetTree.issues ?? []) {
+									if (item.parentId && issueIds.has(item.parentId) && !issueIds.has(item.id)) {
+										issueIds.add(item.id);
+										changed = true;
+									}
+								}
+							}
+							for (const r of targetTree.rounds ?? []) {
+								if (issueIds.has(r.issueId)) roundKeys.push(r.key);
+							}
 						}
-						const rest = stateDb.clearTreeOverrides(sourceId, sessionId, { treeId: body.treeId });
-						cleared.nodes += rest.nodes;
-						cleared.meta += rest.meta;
+						cleared = stateDb.clearTopicOverrides(sourceId, sessionId, { issueIds: [...issueIds], roundKeys });
 					} else {
-						cleared = stateDb.clearTreeOverrides(sourceId, sessionId);
+						cleared = stateDb.clearTopicOverrides(sourceId, sessionId);
 					}
 					sendJson(res, 200, { ok: true, cleared, ...topicTreePayload(sourceId, sessionId) });
 				} catch (err) {
@@ -939,21 +1129,21 @@ export function createTrajectoryServer(options) {
 				return;
 			}
 			if (pathname === "/api/trees/split") {
-				// GET ?job=… 查任务进度（running / ready / done / cancelled / error）
+				// GET ?job=… 查任务进度；POST 启动内存问题树拆分任务
 				if (req.method === "GET" || req.method === "HEAD") {
-					const job = treeJobs.get(String(url.searchParams.get("job") ?? ""));
-					if (!job) {
+					const snap = problemRunner?.getJob(String(url.searchParams.get("job") ?? ""));
+					if (!snap) {
 						sendJson(res, 404, { error: "任务不存在" });
 						return;
 					}
-					sendJson(res, 200, treeJobSnapshot(job));
+					sendJson(res, 200, snap);
 					return;
 				}
 				if (req.method !== "POST") {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
 				}
-				if (!stateDb?.capabilities?.ok) {
+				if (!stateDb?.capabilities?.ok || !problemRunner) {
 					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
 					return;
 				}
@@ -982,89 +1172,149 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 404, { error: "会话不存在（可能已被删除或列表已刷新）" });
 					return;
 				}
-				pruneTreeJobs();
-				let existing = 0;
 				try {
-					existing = stateDb.getTopicTrees(srcCheck.id, sessionId).trees.length;
-				} catch {
-					existing = 0;
-				}
-				const job = {
-					id: `treejob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-					status: "running",
-					stage: "load",
-					processed: 0,
-					total: 0,
-					model: "rules",
-					controller: new AbortController(),
-					result: null,
-					split: null,
-					existing,
-					pending: existing > 0,
-					source: srcCheck.id,
-					sessionId,
-					error: null,
-					finishedAt: 0,
-				};
-				treeJobs.set(job.id, job);
-				const tick = () => new Promise((resolveTick) => setImmediate(resolveTick));
-				void (async () => {
-					try {
-						await tick();
-						if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
-						job.stage = "projection";
-						const entry = getProjection(session, srcCheck.id);
-						const questions = entry.full?.questions ?? entry.light?.questions ?? [];
-						job.total = questions.filter((item) => Number(item?.index) >= 0).length;
-						await tick();
-						if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
-						job.stage = "split";
-						const split = splitTopicTrees(questions);
-						job.processed = job.total;
-						// 规则切分是毫秒级：留一个可感知的窗口，让「拆分中」状态可见、取消真正可点
-						const startedAt = Date.now();
-						while (Date.now() - startedAt < 600) {
-							await new Promise((resolveDelay) => setTimeout(resolveDelay, 80));
-							if (job.controller.signal.aborted) throw Object.assign(new Error("cancelled"), { cancelled: true });
-						}
-						job.split = split;
-						if (job.pending) {
-							// 已有主题：先只算不写，等用户确认「覆盖」再落库
-							job.status = "ready";
-							job.stage = "ready";
+					const prefs = stateDb.getGlobalPrefs().global ?? {};
+					const model = typeof body?.model === "string" && body.model ? body.model : typeof prefs.treeSplitModel === "string" ? prefs.treeSplitModel : "";
+					if (!isValidSplitModel(model)) {
+						sendJson(res, 400, { error: "请先在设置中选择拆分模型", reason: "missing-model" });
+						return;
+					}
+					const tokenLimit = Number(body?.tokenLimit);
+					if (!Number.isFinite(tokenLimit) || tokenLimit <= 0) {
+						sendJson(res, 400, { error: "请先确认本次拆分的 token 上限", reason: "missing-token-limit" });
+						return;
+					}
+					const batchSize = clampBatchSize(body?.batchSize ?? prefs.treeSplitBatchSize ?? DEFAULT_BATCH_SIZE);
+					const allowExtraContext =
+						typeof body?.allowExtraContext === "boolean" ? body.allowExtraContext : prefs.treeSplitExtraContext === true;
+					const thinking = isValidSplitThinking(body?.thinking)
+						? body.thinking
+						: isValidSplitThinking(prefs.treeSplitThinking)
+							? prefs.treeSplitThinking
+							: "off";
+
+					const entry = getProjection(session, srcCheck.id);
+					const allQuestions = extractQuestions(entry.full ?? entry.light);
+					if (!allQuestions.length) {
+						sendJson(res, 400, { error: "当前会话没有可分析的用户提问" });
+						return;
+					}
+
+					const existing = stateDb.getTopicTree(srcCheck.id, sessionId);
+					const existingTreesCount = existing.issues.filter((i) => !i.parentId).length;
+					let mode = body?.mode === "incremental" ? "incremental" : "full";
+					let questions = allQuestions;
+					let seedTree = null;
+
+					if (mode === "incremental") {
+						const lastIdx = existing.lastKey ? allQuestions.findIndex((q) => q.key === existing.lastKey) : -1;
+						if (!existing.issues.length || lastIdx < 0) {
+							sendJson(res, 409, { error: "当前会话分支与上次记录不一致，请改用全量重新拆分" });
 							return;
 						}
-						job.stage = "persist";
-						const result = stateDb.replaceTopicTrees(srcCheck.id, sessionId, { version: split.version, trees: split.trees, model: "rules" });
-						job.result = result;
-						job.status = "done";
-						job.stage = "done";
-						job.split = null;
-					} catch (err) {
-						if (err?.cancelled || job.controller.signal.aborted) {
-							job.status = "cancelled";
-							job.stage = "cancelled";
-							job.result = null;
-						} else {
-							job.status = "error";
-							job.error = err.message;
+						const delta = allQuestions.slice(lastIdx + 1);
+						if (!delta.length) {
+							sendJson(res, 409, { error: "没有新增的提问轮次" });
+							return;
 						}
-					} finally {
-						job.finishedAt = Date.now();
-						pruneTreeJobs();
+						// 把应用了人工覆盖的有效目录喂给增量分析，尊重用户已做修正
+						const overrides = stateDb.getTopicOverrides(srcCheck.id, sessionId);
+						const effective = applyProblemOverrides(existing, overrides);
+						seedTree = effective.flat;
+						questions = delta;
 					}
-				})();
-				sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
+
+					const snapshot = problemRunner.startJob({
+						source: srcCheck.id,
+						sessionId,
+						trajectoryFile: session.file,
+						questions,
+						seedTree,
+						existingTreesCount,
+						mode,
+						model,
+						batchSize,
+						tokenLimit,
+						allowExtraContext,
+						thinking,
+					});
+					sendJson(res, 200, { ok: true, ...snapshot });
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
 				return;
 			}
-			if (pathname === "/api/trees/commit") {
-				// 确认覆盖：把 ready 任务的结果在一个事务里落库
-				if (req.method !== "POST") {
+			if (pathname === "/api/trees/split/trace") {
+				// 拆分临时对话：?job=…&after=… 增量读取（运行中与历史共用）
+				if (req.method !== "GET" && req.method !== "HEAD") {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
 				}
 				if (!stateDb?.capabilities?.ok) {
 					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				const jobId = String(url.searchParams.get("job") ?? "");
+				if (!jobId) {
+					sendJson(res, 400, { error: "缺少 job" });
+					return;
+				}
+				try {
+					const after = Math.max(0, Math.floor(Number(url.searchParams.get("after")) || 0));
+					const limit = Math.min(500, Math.max(1, Math.floor(Number(url.searchParams.get("limit")) || 200)));
+					const entries = stateDb.listSplitTrace(jobId, { after, limit });
+					const row = stateDb.getSplitJob(jobId);
+					const job = problemRunner?.getJob(jobId) ?? row;
+					// 内存快照不含数据库行数：对话条数以 SQLite 为准
+					if (job && row) job.traceCount = row.traceCount;
+					const lastSeq = entries.length ? entries[entries.length - 1].seq : after;
+					sendJson(res, 200, { ok: true, jobId, entries, lastSeq, job });
+				} catch (err) {
+					sendJson(res, 500, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/split/history") {
+				// 拆分历史：当前会话的全部任务摘要（新→旧），含运行中/暂停/完成/中断
+				if (req.method !== "GET" && req.method !== "HEAD") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!stateDb?.capabilities?.ok) {
+					sendJson(res, 503, { error: "状态存储不可用", reason: stateDb?.capabilities?.reason ?? "状态存储未启用" });
+					return;
+				}
+				const src = sourceParam(url);
+				if (src.error) {
+					sendJson(res, 400, { error: src.error });
+					return;
+				}
+				const historySession = String(url.searchParams.get("session") ?? "");
+				if (!historySession) {
+					sendJson(res, 400, { error: "缺少 session" });
+					return;
+				}
+				try {
+					const limit = Number(url.searchParams.get("limit")) || 20;
+					const jobs = stateDb.listSplitJobs(src.id, historySession, { limit });
+					sendJson(res, 200, {
+						ok: true,
+						jobs,
+						activeJob: problemRunner?.getSessionActiveJob(src.id, historySession) ?? null,
+					});
+				} catch (err) {
+					sendJson(res, 400, { error: err.message });
+				}
+				return;
+			}
+			if (pathname === "/api/trees/split/continue") {
+				// 暂停后续跑：追加 token 上限 / 换模型 / 跳过当前失败批次兜底继续
+				if (req.method !== "POST") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!problemRunner) {
+					sendJson(res, 503, { error: "状态存储不可用" });
 					return;
 				}
 				let body;
@@ -1074,23 +1324,42 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 400, { error: "请求体不是 JSON" });
 					return;
 				}
-				const job = treeJobs.get(String(body?.jobId ?? ""));
-				if (!job) {
-					sendJson(res, 404, { error: "任务不存在" });
+				const out = problemRunner.continueJob(body?.jobId, {
+					tokenLimit: body?.tokenLimit,
+					model: body?.model,
+					skipFailedBatch: body?.skipFailedBatch === true,
+				});
+				if (!out.ok) {
+					sendJson(res, out.status ?? 400, { error: out.error });
 					return;
 				}
-				if (job.status !== "ready" || !job.split || !job.source || !job.sessionId) {
-					sendJson(res, 409, { error: `任务状态不是 ready：${job.status}` });
+				sendJson(res, 200, { ok: true, ...out.snapshot });
+				return;
+			}
+			if (pathname === "/api/trees/commit") {
+				// 确认覆盖：把内存 ready 终稿汇总写入 topic_tree
+				if (req.method !== "POST") {
+					sendJson(res, 405, { error: "method not allowed" });
+					return;
+				}
+				if (!problemRunner) {
+					sendJson(res, 503, { error: "状态存储不可用" });
+					return;
+				}
+				let body;
+				try {
+					body = JSON.parse((await readBody(req)) || "{}");
+				} catch {
+					sendJson(res, 400, { error: "请求体不是 JSON" });
 					return;
 				}
 				try {
-					const result = stateDb.replaceTopicTrees(job.source, job.sessionId, { version: job.split.version, trees: job.split.trees, model: "rules" });
-					job.result = result;
-					job.status = "done";
-					job.stage = "done";
-					job.split = null;
-					job.finishedAt = Date.now();
-					sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
+					const out = problemRunner.commitJob(body?.jobId);
+					if (!out.ok) {
+						sendJson(res, out.status ?? 400, { error: out.error });
+						return;
+					}
+					sendJson(res, 200, { ok: true, ...out.snapshot });
 				} catch (err) {
 					sendJson(res, 500, { error: err.message });
 				}
@@ -1101,6 +1370,10 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 405, { error: "method not allowed" });
 					return;
 				}
+				if (!problemRunner) {
+					sendJson(res, 503, { error: "状态存储不可用" });
+					return;
+				}
 				let body;
 				try {
 					body = JSON.parse((await readBody(req)) || "{}");
@@ -1108,20 +1381,12 @@ export function createTrajectoryServer(options) {
 					sendJson(res, 400, { error: "请求体不是 JSON" });
 					return;
 				}
-				const job = treeJobs.get(String(body?.jobId ?? ""));
-				if (!job) {
-					sendJson(res, 404, { error: "任务不存在" });
+				const out = problemRunner.cancelJob(body?.jobId, { discard: body?.discard === true });
+				if (!out.ok) {
+					sendJson(res, out.status ?? 400, { error: out.error });
 					return;
 				}
-				job.controller.abort();
-				if (job.status === "running" || job.status === "ready") {
-					job.status = "cancelled";
-					job.stage = "cancelled";
-					job.result = null;
-					job.split = null;
-					job.finishedAt = Date.now();
-				}
-				sendJson(res, 200, { ok: true, ...treeJobSnapshot(job) });
+				sendJson(res, 200, { ok: true, ...out.snapshot });
 				return;
 			}
 			if (pathname === "/api/models") {
@@ -1929,7 +2194,8 @@ export function createTrajectoryServer(options) {
 				server,
 				close: () =>
 					new Promise((done) => {
-						// 先杀 chat 子进程，再关 HTTP，避免写入悬挂
+						// 先杀 chat 与问题树子进程，再关 HTTP，避免写入悬挂
+						problemRunner?.shutdown();
 						Promise.resolve(chat?.close())
 							.catch((err) => log(`对话服务关闭失败：${err.message}`))
 							.finally(() => {

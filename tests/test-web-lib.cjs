@@ -800,12 +800,21 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-crumb-title.is-tree") &&
 			indexSource.includes('<span id="perspective-label">视图</span>') &&
 			appSource.includes("async function startSplit()") &&
-			appSource.includes("async function cancelSplit()") &&
+			appSource.includes("async function cancelSplit(") &&
 			appSource.includes("/api/trees/split") &&
 			appSource.includes("/api/trees/cancel") &&
 			appSource.includes("/api/trees/commit") &&
 			indexSource.includes('id="tree-confirm"') &&
-			appSource.includes("function openTreeConfirm(") &&
+			appSource.includes("function closeTreeConfirm(") &&
+			appSource.includes("function renderSplitMenu(") &&
+			appSource.includes("function openSplitStatusPanel(") &&
+			appSource.includes("function loadSplitHistory(") &&
+			appSource.includes("/api/trees/split/trace") &&
+			appSource.includes("/api/trees/split/history") &&
+			appSource.includes("function splitTraceEntries(") &&
+			appSource.includes("ActivityBlock") &&
+			styleSource.includes(".split-status-tabs") &&
+			styleSource.includes(".split-trace-card") &&
 			appSource.includes("closeTreeConfirm(true)") &&
 			!appSource.includes("splitConfirmUntil") &&
 			appSource.includes("state.treeKeys.has(questionNodeKey(q))") &&
@@ -836,16 +845,16 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-edge.is-link") &&
 			styleSource.includes(".tree-band") &&
 			styleSource.includes(".tree-tip") &&
-			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round), branchKey)") &&
-			appSource.includes('action === "enter-branch" ? key : null') &&
-			appSource.includes("classifyTreeEdge({") &&
+			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId)") &&
+			appSource.includes('action === "enter-branch" ? group.dataset.issue : null') &&
+			appSource.includes("layoutProblemTree(tree)") &&
 			appSource.includes("treeNodeClickAction({") &&
-			appSource.includes("function branchScopeKeys(") &&
+			appSource.includes("issueScopeKeys(tree, branchIssueId)") &&
 			appSource.includes("function closeOtherMenus(") &&
 			appSource.includes("function focusTreeBranch(") &&
 			appSource.includes('"tree-edge is-trunk"') &&
 			appSource.includes('"tree-edge is-branch"') &&
-			appSource.includes("Q${x1} ${y2} ${hx} ${y2}H${x2}") &&
+			appSource.includes("Q${edge.x1} ${edge.y2} ${hx} ${edge.y2}H${edge.x2}") &&
 			appSource.includes("function applyTreeCollapse(") &&
 			appSource.includes("const isHidden = (key) =>") &&
 			styleSource.includes(".tree-toggle") &&
@@ -858,18 +867,24 @@ const check = (label, cond, extra = "") => {
 	);
 
 	check(
-		"主题树：人工修正右键菜单 / 手动标记 / 恢复自动",
+		"问题树：人工修正右键菜单 / 设置配置 / 报价与暂停弹窗 / 手动与待确认标记",
 		appSource.includes("function openTreeMenu(") &&
 			appSource.includes("function renderTreeMenu(") &&
-			appSource.includes('treeRequest("node", "PATCH"') &&
-			appSource.includes('treeRequest("node", "DELETE"') &&
+			appSource.includes('treeRequest("round", "PATCH"') &&
+			appSource.includes('treeRequest("round", "DELETE"') &&
+			appSource.includes('treeRequest("issue", "PATCH"') &&
 			appSource.includes('treeRequest("reset", "POST"') &&
 			appSource.includes("function openTreeResetConfirm(") &&
-			appSource.includes("挂到…") &&
-			appSource.includes("拆分为新主题") &&
-			appSource.includes("移到主题…") &&
+			appSource.includes("function openSplitQuoteDialog(") &&
+			appSource.includes("function openSplitPauseDialog(") &&
+			appSource.includes("function openTreeTextModal(") &&
+			appSource.includes("改归到问题…") &&
+			appSource.includes("拆为新子问题…") &&
+			appSource.includes("拆为新根问题…") &&
+			appSource.includes("重命名问题") &&
+			appSource.includes("合并到其它问题…") &&
 			appSource.includes("不参与主题") &&
-			appSource.includes("恢复此节点的自动位置") &&
+			appSource.includes("恢复此轮自动归属") &&
 			appSource.includes("手动调整 ${state.treesOverrideCount} 处 · 恢复自动") &&
 			appSource.includes("function openTreeArchive(") &&
 			appSource.includes("const archiveByQ = new Map()") &&
@@ -879,19 +894,20 @@ const check = (label, cond, extra = "") => {
 			appSource.includes('e.target.closest("button[data-archive]")') &&
 			appSource.includes('ctx.view === "exclude"') &&
 			appSource.includes("只隐藏这一轮") &&
-			appSource.includes("隐藏这一轮及后续讨论") &&
-			appSource.includes("hideSubtree: true") &&
 			!appSource.includes("openExcludedMenu") &&
-			appSource.includes('ctx.view === "target"') &&
-			appSource.includes("作为该主题的根") &&
-			!appSource.includes("新建主题（以此轮为根）") &&
 			appSource.includes("tip.hidden = true; // 右键菜单出现时") &&
 			appSource.includes('graph.addEventListener("contextmenu"') &&
 			appSource.includes('g.dataset.manual = node.manual ? "1" : "0"') &&
 			appSource.includes('if (node.manual) g.classList.add("is-manual")') &&
+			appSource.includes('if (node.uncertain) g.classList.add("is-uncertain")') &&
 			styleSource.includes(".tree-node-group.is-manual .tree-node") &&
+			styleSource.includes(".tree-node-group.is-uncertain .tree-node") &&
 			styleSource.includes(".tree-manual-btn") &&
-			styleSource.includes(".tree-menu"),
+			styleSource.includes(".tree-menu") &&
+			prefsSource.includes('"treeSplitBatchSize"') &&
+			prefsSource.includes('"treeSplitExtraContext"') &&
+			indexSource.includes('id="settings-tree-batch-size"') &&
+			indexSource.includes('id="settings-tree-extra-ctx"'),
 	);
 
 	check(

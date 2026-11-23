@@ -282,72 +282,133 @@ function writeLines(file, lines) {
 		check("知识库：缺字段/空正文/空名称被拒", throws(() => state.addKnowledgeNote({ source: "pi" })) && throws(() => state.addKnowledgeNote({ source: "pi", sessionId: "s", eventId: "e", kind: "answer" })) && throws(() => state.createKnowledgeCollection("  ")));
 	}
 
-	// ---- 主题树：覆盖写入 / 读回 / 节点与分支 ----
+	// ---- 问题树：单字段终稿写入 / 读回 / 覆盖更新 ----
 	{
-		const first = state.replaceTopicTrees("pi", "tree-session", {
-			version: "rules-v1",
-			trees: [
-				{ id: "tree-1", title: "登录重试", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "登录重试", score: 0 }, { key: "u1:user", qIndex: 1, kind: "chain", parent: "u0:user", label: "重试仍失败", score: 0.5 }] },
-				{ id: "tree-2", title: "图表性能", rootKey: "u2:user", nodes: [{ key: "u2:user", qIndex: 2, kind: "root", label: "图表性能", score: 0 }] },
+		const first = state.saveTopicTree("pi", "tree-session", {
+			version: "problem-v1:abcd1234",
+			model: "fake/fake-1",
+			batchSize: 30,
+			lastKey: "u2:user",
+			issues: [
+				{ id: "I1", parentId: null, title: "登录重试", goal: "修复登录失败", firstQ: 0, lastQ: 1 },
+				{ id: "I2", parentId: "I1", title: "验证码校验", goal: "排查验证码", firstQ: 1, lastQ: 1 },
+				{ id: "I3", parentId: null, title: "图表性能", goal: "优化渲染", firstQ: 2, lastQ: 2 },
 			],
+			rounds: [
+				{ key: "u0:user", qIndex: 0, issueId: "I1", label: "登录重试", uncertain: false, reason: "" },
+				{ key: "u1:user", qIndex: 1, issueId: "I2", label: "验证码不对", uncertain: false, reason: "" },
+				{ key: "u2:user", qIndex: 2, issueId: "I3", label: "图表性能", uncertain: false, reason: "" },
+			],
+			stats: { processed: 3, total: 3, batches: 1, tokensIn: 500, tokensOut: 120, cost: 0.003, uncertainCount: 0 },
 		});
-		check("主题树：写入两棵树三个节点", first.trees === 2 && first.nodes === 3, JSON.stringify(first));
-		const read = state.getTopicTrees("pi", "tree-session");
-		check("主题树：读回标题与版本", read.trees.length === 2 && read.version === "rules-v1" && read.trees[0].title === "登录重试");
-		check("主题树：链式节点保留父键", read.trees[0].nodes[1].parent === "u0:user" && read.trees[0].nodes[1].kind === "chain");
-		const second = state.replaceTopicTrees("pi", "tree-session", { version: "rules-v2", trees: [{ id: "tree-1", title: "合并后", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "合并后", score: 0 }] }] });
-		const after = state.getTopicTrees("pi", "tree-session");
-		check("主题树：重新拆分覆盖旧结果", second.trees === 1 && after.trees.length === 1 && after.version === "rules-v2" && after.trees[0].nodes.length === 1);
-		check("主题树：无结果返回空", state.getTopicTrees("pi", "no-such-session").trees.length === 0);
+		check("问题树：写入 2 根 3 问题 3 轮", first.trees === 2 && first.issues === 3 && first.rounds === 3, JSON.stringify(first));
+		const read = state.getTopicTree("pi", "tree-session");
+		check("问题树：读回版本/模型/批大小/lastKey/问题与轮次", read.version === "problem-v1:abcd1234" && read.model === "fake/fake-1" && read.batchSize === 30 && read.lastKey === "u2:user" && read.issues.length === 3 && read.rounds.length === 3);
+		const second = state.saveTopicTree("pi", "tree-session", {
+			version: "problem-v1:ef567890",
+			model: "fake/fake-2",
+			batchSize: 20,
+			lastKey: "u0:user",
+			issues: [{ id: "I1", parentId: null, title: "合并后", goal: "", firstQ: 0, lastQ: 0 }],
+			rounds: [{ key: "u0:user", qIndex: 0, issueId: "I1", label: "合并后", uncertain: false, reason: "" }],
+		});
+		const after = state.getTopicTree("pi", "tree-session");
+		check("问题树：重新汇总覆盖旧结果", second.trees === 1 && after.issues.length === 1 && after.version === "problem-v1:ef567890" && after.batchSize === 20);
+		check("问题树：无结果返回空", state.getTopicTree("pi", "no-such-session").issues.length === 0 && state.getTopicTree("pi", "no-such-session").rounds.length === 0);
 	}
 
-	// ---- 主题树人工覆盖层：节点/树级覆盖、重拆保留、按范围清除 ----
+	// ---- 拆分任务与临时对话：摘要行 / 对话覆盖 / 清理 / 重启中断标记 ----
 	{
-		state.replaceTopicTrees("pi", "overlay-session", {
-			version: "rules-v2",
-			trees: [
-				{ id: "t1", title: "登录", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "登录", score: 0 }, { key: "u1:user", qIndex: 1, kind: "chain", parent: "u0:user", label: "重试", score: 0.5 }] },
-				{ id: "t2", title: "图表", rootKey: "u2:user", nodes: [{ key: "u2:user", qIndex: 2, kind: "root", label: "图表", score: 0 }] },
-			],
+		const iso = new Date().toISOString();
+		state.saveSplitJob({
+			jobId: "job-1",
+			source: "pi",
+			sessionId: "split-session",
+			mode: "full",
+			model: "fake/fake-1",
+			batchSize: 25,
+			allowExtraContext: true,
+			thinking: "low",
+			status: "running",
+			stage: "analyze",
+			processed: 3,
+			total: 10,
+			batches: 2,
+			trees: 1,
+			issues: 2,
+			tokensIn: 100,
+			tokensOut: 50,
+			cost: 0.01,
+			startedAt: iso,
 		});
-		check("覆盖层：初始为空", state.getTreeOverrides("pi", "overlay-session").nodes.length === 0 && state.getTreeOverrides("pi", "overlay-session").meta.length === 0);
-		const nodeOv = state.setTreeNodeOverride("pi", "overlay-session", "u1:user", { parentKey: "u2:user", treeId: "t2", kind: "branch" });
-		check("覆盖层：写入节点覆盖", nodeOv.parentKey === "u2:user" && nodeOv.treeId === "t2" && nodeOv.kind === "branch" && nodeOv.active === true, JSON.stringify(nodeOv));
-		const metaOv = state.setTreeMetaOverride("pi", "overlay-session", "t1", { title: "登录问题", hidden: true });
-		check("覆盖层：写入树级覆盖", metaOv.title === "登录问题" && metaOv.hidden === 1);
-		const ovRead = state.getTreeOverrides("pi", "overlay-session");
-		check("覆盖层：读回节点与树级", ovRead.nodes.length === 1 && ovRead.nodes[0].key === "u1:user" && ovRead.meta.length === 1 && ovRead.meta[0].title === "登录问题");
-		state.replaceTopicTrees("pi", "overlay-session", { version: "rules-v2", trees: [{ id: "t1", title: "登录", rootKey: "u0:user", nodes: [{ key: "u0:user", qIndex: 0, kind: "root", label: "登录", score: 0 }] }] });
-		const ovAfterReplace = state.getTreeOverrides("pi", "overlay-session");
-		check("覆盖层：重拆底稿后覆盖保留", ovAfterReplace.nodes.length === 1 && ovAfterReplace.meta.length === 1);
-		check("覆盖层：清空字段后删除行", state.setTreeNodeOverride("pi", "overlay-session", "u1:user", { parentKey: null, treeId: null, kind: null }) === null && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0);
-		state.setTreeNodeOverride("pi", "overlay-session", "u0:user", { active: false });
-		state.setTreeNodeOverride("pi", "overlay-session", "u1:user", { treeId: "t2" });
-		const clearedKey = state.clearTreeOverrides("pi", "overlay-session", { key: "u0:user" });
-		check("覆盖层：按 key 清除", clearedKey.nodes === 1 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 1);
-		const clearedTree = state.clearTreeOverrides("pi", "overlay-session", { treeId: "t2" });
-		check("覆盖层：按 treeId 清除节点与树级", clearedTree.nodes === 1 && clearedTree.meta === 0 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0);
-		state.setTreeNodeOverride("pi", "overlay-session", "u0:user", { kind: "branch" });
-		const clearedAll = state.clearTreeOverrides("pi", "overlay-session");
-		check("覆盖层：清空整个会话", clearedAll.nodes === 1 && clearedAll.meta === 1 && state.getTreeOverrides("pi", "overlay-session").nodes.length === 0 && state.getTreeOverrides("pi", "overlay-session").meta.length === 0);
+		const job = state.getSplitJob("job-1");
+		check(
+			"拆分任务：写入并读回摘要",
+			job?.status === "running" && job.processed === 3 && job.tokensIn === 100 && job.allowExtraContext === true && job.thinking === "low" && job.traceCount === 0,
+			JSON.stringify(job),
+		);
+		state.upsertSplitTrace("job-1", { seq: 101, batchNo: 1, attempt: 1, payload: { range: "#1–#3", inputChars: 1200, text: "第一版", status: "running" } });
+		state.upsertSplitTrace("job-1", {
+			seq: 101,
+			batchNo: 1,
+			attempt: 1,
+			payload: { range: "#1–#3", inputChars: 1200, text: "最终文本", status: "done", tokensIn: 10, tokensOut: 5 },
+		});
+		const rows = state.listSplitTrace("job-1");
+		check(
+			"拆分对话：同 seq 覆盖更新且按序读回",
+			rows.length === 1 && rows[0].payload.text === "最终文本" && rows[0].payload.status === "done" && rows[0].seq === 101,
+			JSON.stringify(rows),
+		);
+		check("拆分对话：after 增量过滤", state.listSplitTrace("job-1", { after: 101 }).length === 0);
+		const jobs = state.listSplitJobs("pi", "split-session");
+		check("拆分历史：按会话列出任务", jobs.length === 1 && jobs[0].jobId === "job-1" && jobs[0].tokensOut === 50);
+		const removed = state.deleteSplitTrace("job-1");
+		check("拆分对话：清理后不再返回", removed.removed === 1 && state.listSplitTrace("job-1").length === 0 && state.getSplitJob("job-1").traceCount === 0);
+		state.saveSplitJob({ jobId: "job-2", source: "pi", sessionId: "split-session", mode: "full", model: "m/x", status: "running", stage: "analyze", startedAt: iso });
+		const marked = state.markInterruptedSplitJobs();
+		check("拆分任务：重启后未结束任务标为 interrupted", marked.updated === 2 && state.getSplitJob("job-2").status === "interrupted");
 	}
 
-	// ---- 主题树覆盖：只移出 / 连带子树（hideSubtree）----
+	// ---- 问题树人工覆盖层：单行 JSON、重拆保留、按范围清除 ----
 	{
-		state.replaceTopicTrees("pi", "hide-session", {
-			version: "rules-v2",
-			trees: [{ id: "h1", title: "隐藏测试", rootKey: "a", nodes: [
-				{ key: "a", qIndex: 0, kind: "root", label: "A", score: 0 },
-				{ key: "b", qIndex: 1, kind: "chain", parent: "a", label: "B", score: 0.5 },
-			] }],
+		state.saveTopicTree("pi", "overlay-session", {
+			version: "problem-v1:test",
+			model: "fake/fake-1",
+			batchSize: 25,
+			issues: [
+				{ id: "I1", parentId: null, title: "登录", goal: "", firstQ: 0, lastQ: 1 },
+				{ id: "I2", parentId: null, title: "图表", goal: "", firstQ: 2, lastQ: 2 },
+			],
+			rounds: [
+				{ key: "u0:user", qIndex: 0, issueId: "I1", label: "登录" },
+				{ key: "u1:user", qIndex: 1, issueId: "I1", label: "重试" },
+				{ key: "u2:user", qIndex: 2, issueId: "I2", label: "图表" },
+			],
 		});
-		const hide = state.setTreeNodeOverride("pi", "hide-session", "a", { active: false, hideSubtree: true });
-		check("覆盖层：记录连带子树标记", hide.active === false && hide.hideSubtree === true, JSON.stringify(hide));
-		check("覆盖层：读回连带子树标记", state.getTreeOverrides("pi", "hide-session").nodes[0].hideSubtree === true);
-		const show = state.setTreeNodeOverride("pi", "hide-session", "a", { active: true });
-		check("覆盖层：恢复可见且无其它字段时删除覆盖行", show === null && state.getTreeOverrides("pi", "hide-session").nodes.length === 0);
-		const kindOnly = state.setTreeNodeOverride("pi", "hide-session", "b", { kind: "branch" });
-		check("覆盖层：只改 kind 不误带 hideSubtree", kindOnly.hideSubtree === false && kindOnly.kind === "branch" && kindOnly.active === true);
+		const emptyOv = state.getTopicOverrides("pi", "overlay-session");
+		check("覆盖层：初始为空", Object.keys(emptyOv.rounds).length === 0 && Object.keys(emptyOv.issues).length === 0);
+		const roundOv = state.setTopicRoundOverride("pi", "overlay-session", "u1:user", { issueId: "I2" });
+		check("覆盖层：写入轮次归属覆盖", roundOv?.issueId === "I2", JSON.stringify(roundOv));
+		const issueOv = state.setTopicIssueOverride("pi", "overlay-session", "I1", { title: "登录问题", hidden: true });
+		check("覆盖层：写入问题级覆盖", issueOv?.title === "登录问题" && issueOv?.hidden === true, JSON.stringify(issueOv));
+		state.saveTopicTree("pi", "overlay-session", {
+			version: "problem-v1:test",
+			model: "fake/fake-1",
+			issues: [{ id: "I1", parentId: null, title: "登录", goal: "", firstQ: 0, lastQ: 0 }],
+			rounds: [{ key: "u0:user", qIndex: 0, issueId: "I1", label: "登录" }],
+		});
+		const afterReplace = state.getTopicOverrides("pi", "overlay-session");
+		check("覆盖层：重拆底稿后覆盖保留", afterReplace.rounds["u1:user"]?.issueId === "I2" && afterReplace.issues["I1"]?.title === "登录问题");
+		check("覆盖层：清空字段后删除该轮覆盖", state.setTopicRoundOverride("pi", "overlay-session", "u1:user", { issueId: null }) === null && Object.keys(state.getTopicOverrides("pi", "overlay-session").rounds).length === 0);
+		state.setTopicRoundOverride("pi", "overlay-session", "u0:user", { excluded: true });
+		state.setTopicRoundOverride("pi", "overlay-session", "u1:user", { issueId: "I2" });
+		const clearedKey = state.clearTopicOverrides("pi", "overlay-session", { key: "u0:user" });
+		check("覆盖层：按 key 清除", clearedKey.rounds === 1 && Object.keys(state.getTopicOverrides("pi", "overlay-session").rounds).length === 1);
+		const clearedIssue = state.clearTopicOverrides("pi", "overlay-session", { issueId: "I2" });
+		check("覆盖层：按 issueId 清除关联轮次覆盖", clearedIssue.rounds === 1 && Object.keys(state.getTopicOverrides("pi", "overlay-session").rounds).length === 0);
+		const clearedAll = state.clearTopicOverrides("pi", "overlay-session");
+		check("覆盖层：清空整个会话", clearedAll.issues === 1 && Object.keys(state.getTopicOverrides("pi", "overlay-session").issues).length === 0);
 	}
 
 	state.close();

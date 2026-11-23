@@ -7,6 +7,9 @@ node_modules
 # pi 本地目录（任务状态、本地配置）不入库
 .pi
 
+# 其它本地 agent 的配置（常为本机符号链接）不入库
+.antigravitycli
+
 # 设计/计划文档仅本地维护，不入库
 docs/
 
