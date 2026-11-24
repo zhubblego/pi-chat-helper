@@ -89,6 +89,7 @@ const state = {
 	treeCollapsed: new Set(),
 	treeIssueCollapsed: new Set(),
 	treeFocusIssue: null,
+	treeLabelWidth: 240,
 	treeBranch: null,
 	trees: [],
 	treesAt: 0,
@@ -3153,7 +3154,7 @@ function treeLaneLabels(tree, layout, canvas) {
 			{
 				class: "tree-lane-row",
 				type: "button",
-				style: `top:${12 + lane * TREE_LANE_H - 10}px`,
+				style: `top:${12 + lane * TREE_LANE_H - 12}px`,
 				title: `${issue.title}（${first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮`}）`,
 				dataset: { issue: issue.id },
 				"aria-expanded": "true",
@@ -3654,7 +3655,7 @@ function renderTopicOverview() {
 	let maxQ = 0;
 	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
 	// 画布铺满主区宽度（与轨迹条目同宽）：按可用宽度反推每轮间距，至少 TREE_STEP
-	const availableWidth = Math.max(320, (mainInner.clientWidth || 900) - 64 - 240 - 8);
+	const availableWidth = Math.max(320, (mainInner.clientWidth || 900) - 64 - state.treeLabelWidth - 8);
 	const step = Math.max(TREE_STEP, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
 	const canvasWidth = 28 + (maxQ + 1) * step;
 
@@ -3672,6 +3673,13 @@ function renderTopicOverview() {
 		text.textContent = String(round + 1);
 		rulerSvg.append(text);
 	}
+	const rulerLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+	rulerLine.setAttribute("x1", "0");
+	rulerLine.setAttribute("y1", "17");
+	rulerLine.setAttribute("x2", String(canvasWidth));
+	rulerLine.setAttribute("y2", "17");
+	rulerLine.setAttribute("class", "tree-ruler-line");
+	rulerSvg.append(rulerLine);
 
 	const bands = state.trees.map((tree) => {
 		const layout = layoutProblemTree(tree, { step, maxQ });
@@ -3755,18 +3763,55 @@ function renderTopicOverview() {
 		h(
 			"div",
 			{ class: "tree-axis-ruler" },
-			h("div", { class: "tree-axis-ruler-label", text: "刻度" }),
 			rulerSvg,
 		),
 	);
 
+	const graphBody = h("div", { class: "tree-graph-body" }, axisHead, ...bands);
+	const splitter = h("div", {
+		class: "tree-splitter",
+		role: "separator",
+		"aria-orientation": "vertical",
+		title: "拖动调整问题树列宽",
+	});
+	graphBody.append(splitter);
 	const graph = h(
 		"div",
 		{ class: "tree-graph" },
 		headNodes.length ? h("div", { class: "tree-graph-head" }, ...headNodes) : null,
-		h("div", { class: "tree-graph-body" }, axisHead, ...bands),
+		graphBody,
 	);
+	graph.style.setProperty("--tree-label-width", `${state.treeLabelWidth}px`);
 	mainInner.replaceChildren(graph);
+	splitter.addEventListener("pointerdown", (event) => {
+		event.preventDefault();
+		try {
+			splitter.setPointerCapture(event.pointerId);
+		} catch {
+			/* 合成事件/无活动指针时忽略 */
+		}
+		const startX = event.clientX;
+		const startWidth = state.treeLabelWidth;
+		const onMove = (moveEvent) => {
+			const next = Math.min(480, Math.max(160, Math.round(startWidth + (moveEvent.clientX - startX))));
+			state.treeLabelWidth = next;
+			graph.style.setProperty("--tree-label-width", `${next}px`);
+		};
+		const onUp = () => {
+			splitter.removeEventListener("pointermove", onMove);
+			splitter.removeEventListener("pointerup", onUp);
+			splitter.classList.remove("is-dragging");
+			try {
+				splitter.releasePointerCapture(event.pointerId);
+			} catch {
+				/* 指针已释放 */
+			}
+			renderMain();
+		};
+		splitter.classList.add("is-dragging");
+		splitter.addEventListener("pointermove", onMove);
+		splitter.addEventListener("pointerup", onUp);
+	});
 
 	// 悬停详情（跟随节点，展示轮次、所属问题标题、待确认原因与提问摘要）
 	const tip = h("div", { class: "tree-tip", hidden: true });

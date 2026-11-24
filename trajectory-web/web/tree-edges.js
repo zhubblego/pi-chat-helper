@@ -6,7 +6,7 @@
  */
 
 export const TREE_STEP = 16; // 每轮横向像素（可被 layoutProblemTree 的 step 覆盖）
-export const TREE_LANE_H = 22; // 每层垂直间距
+export const TREE_LANE_H = 26; // 每层垂直间距
 export const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
 /**

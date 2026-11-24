@@ -3595,6 +3595,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 }
 
 .tree-graph-body {
+	position: relative;
 	overflow-x: auto;
 	overscroll-behavior-x: contain;
 }
@@ -3603,6 +3604,37 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	display: block;
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
+}
+
+.tree-ruler-line {
+	stroke: var(--dsw-alias-border-l1);
+	stroke-width: 1;
+}
+
+/* 问题树列与画布之间的拖动分隔条 */
+.tree-splitter {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--tree-label-width, 240px) - 3px);
+	z-index: 3;
+	width: 6px;
+	cursor: col-resize;
+}
+
+.tree-splitter::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 2.5px;
+	width: 1px;
+	background: transparent;
+}
+
+.tree-splitter:hover::before,
+.tree-splitter.is-dragging::before {
+	background: var(--dsw-alias-state-business-primary);
 }
 
 /* 列头：轮次 / 问题 / 具体轮次刻度（刻度与画布节点同 x） */
@@ -3619,15 +3651,9 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	display: flex;
 	align-items: center;
 	flex: none;
-	width: 240px;
-	padding: 14px 6px 0;
+	width: var(--tree-label-width, 240px);
+	padding: 2px 6px 0;
 	border-right: 1px solid var(--dsw-alias-border-l1);
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
-}
-
-.tree-axis-ruler-label {
-	margin: 0 0 2px;
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
 }
@@ -3658,7 +3684,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-lane-labels {
 	position: relative;
 	flex: none;
-	width: 240px;
+	width: var(--tree-label-width, 240px);
 	border-right: 1px solid var(--dsw-alias-border-l1);
 }
 
@@ -3668,8 +3694,8 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	display: flex;
 	align-items: center;
 	gap: 5px;
-	width: 240px;
-	height: 20px;
+	width: 100%;
+	height: 24px;
 	padding: 0 6px;
 	border: 0;
 	border-radius: var(--dsw-radius-xs);
@@ -3677,7 +3703,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	color: var(--dsw-alias-label-secondary);
 	cursor: pointer;
 	text-align: start;
-	font: var(--dsw-font-xxs-12);
+	font: var(--dsw-font-s-14);
 }
 
 .tree-lane-row:hover {

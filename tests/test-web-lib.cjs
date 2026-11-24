@@ -852,8 +852,11 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("syncTreeSelection") &&
 			styleSource.includes(".tree-axis-head") &&
 			styleSource.includes(".tree-axis-ruler") &&
-			appSource.includes("tree-axis-ruler-label") &&
-			styleSource.includes(".tree-axis-ruler-label") &&
+			appSource.includes("tree-splitter") &&
+			styleSource.includes(".tree-splitter") &&
+			appSource.includes("treeLabelWidth") &&
+			styleSource.includes("--tree-label-width") &&
+			styleSource.includes(".tree-ruler-line") &&
 			appSource.includes("availableWidth") &&
 			appSource.includes("layoutProblemTree(tree, { step, maxQ })") &&
 			appSource.includes("function treeLaneLabels(") &&
