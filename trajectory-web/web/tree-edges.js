@@ -5,8 +5,8 @@
  * 零中间转换、零启发式分支猜测。
  */
 
-export const TREE_STEP = 16; // 每轮横向像素
-export const TREE_LANE_H = 17; // 每层垂直间距
+export const TREE_STEP = 16; // 每轮横向像素（可被 layoutProblemTree 的 step 覆盖）
+export const TREE_LANE_H = 22; // 每层垂直间距
 export const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
 /**
@@ -42,7 +42,9 @@ export function treeNodeClickAction(node) {
  *
  * @param {{id:string, title?:string, issues?:object[], rounds?:object[]}} tree
  */
-export function layoutProblemTree(tree) {
+export function layoutProblemTree(tree, options = {}) {
+	const step = Math.max(8, Math.floor(Number(options.step) || TREE_STEP));
+	const globalMaxQ = Math.max(0, Math.floor(Number(options.maxQ) || 0));
 	const rawIssues = Array.isArray(tree?.issues) ? tree.issues : [];
 	const rawRounds = Array.isArray(tree?.rounds) ? tree.rounds : [];
 	const rootId = tree?.id ?? rawIssues[0]?.id ?? "";
@@ -104,7 +106,7 @@ export function layoutProblemTree(tree) {
 		roundsByIssue.get(r.issueId).push(r);
 	}
 
-	const x = (qIndex) => 14 + qIndex * TREE_STEP;
+	const x = (qIndex) => 14 + qIndex * step;
 	const y = (lane) => 12 + lane * TREE_LANE_H;
 
 	// 查找子问题 C 在祖先链上的分叉锚点（优先直接父问题中 qIndex < firstQ 的最后一轮）
@@ -198,10 +200,11 @@ export function layoutProblemTree(tree) {
 		}
 	}
 
-	const maxQ = allRounds.length ? Math.max(0, ...allRounds.map((r) => r.qIndex)) : 0;
+	const dataMaxQ = allRounds.length ? Math.max(0, ...allRounds.map((r) => r.qIndex)) : 0;
+	const maxQ = Math.max(dataMaxQ, globalMaxQ);
 	const minQ = allRounds.length ? Math.min(...allRounds.map((r) => r.qIndex)) : 0;
 	const laneCount = Math.max(1, orderedIssues.length);
-	const width = 28 + (maxQ + 1) * TREE_STEP;
+	const width = 28 + (maxQ + 1) * step;
 	const height = 20 + laneCount * TREE_LANE_H;
 
 	// 若根问题没有任何直接轮次（总括型根），在 Lane 0 画虚线导轨承接所有子问题

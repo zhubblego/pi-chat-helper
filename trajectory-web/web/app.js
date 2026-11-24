@@ -3053,13 +3053,13 @@ function treeCanvas(tree, layout = layoutProblemTree(tree)) {
 		const hit = document.createElementNS(NS, "circle");
 		hit.setAttribute("cx", String(node.x));
 		hit.setAttribute("cy", String(node.y));
-		hit.setAttribute("r", "10");
+		hit.setAttribute("r", "14");
 		hit.setAttribute("class", "tree-node-hit");
 
 		const dot = document.createElementNS(NS, "circle");
 		dot.setAttribute("cx", String(node.x));
 		dot.setAttribute("cy", String(node.y));
-		dot.setAttribute("r", node.children ? "7" : "5.2");
+		dot.setAttribute("r", node.children ? "9" : "7");
 		dot.setAttribute("class", node.isBranch ? "tree-node has-link" : "tree-node");
 		if (node.color) dot.style.fill = node.color;
 		g.append(hit, dot);
@@ -3153,7 +3153,7 @@ function treeLaneLabels(tree, layout, canvas) {
 			{
 				class: "tree-lane-row",
 				type: "button",
-				style: `top:${12 + lane * TREE_LANE_H - 9}px`,
+				style: `top:${12 + lane * TREE_LANE_H - 10}px`,
 				title: `${issue.title}（${first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮`}）`,
 				dataset: { issue: issue.id },
 				"aria-expanded": "true",
@@ -3163,7 +3163,7 @@ function treeLaneLabels(tree, layout, canvas) {
 				{ class: "tree-lane-main", style: `padding-left:${depth * 14}px` },
 				h("span", { class: "tree-lane-caret", text: "▾", "aria-hidden": "true" }),
 				h("span", { class: "tree-lane-dot", style: color ? `background:${color}` : "" }),
-				h("span", { class: `tree-lane-name${isRoot ? " is-root" : ""}`, text: `${isRoot ? "" : `${issue.id} `}${issue.title}` }),
+				h("span", { class: `tree-lane-name${isRoot ? " is-root" : ""}`, text: issue.title }),
 			),
 		);
 		row.addEventListener("click", (event) => {
@@ -3653,7 +3653,10 @@ function renderTopicOverview() {
 	}
 	let maxQ = 0;
 	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
-	const canvasWidth = 28 + (maxQ + 1) * TREE_STEP;
+	// 画布铺满主区宽度（与轨迹条目同宽）：按可用宽度反推每轮间距，至少 TREE_STEP
+	const availableWidth = Math.max(320, (mainInner.clientWidth || 900) - 64 - 240 - 8);
+	const step = Math.max(TREE_STEP, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
+	const canvasWidth = 28 + (maxQ + 1) * step;
 
 	// 顶部轮次标尺（每 10 轮一个刻度）
 	const rulerSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -3663,7 +3666,7 @@ function renderTopicOverview() {
 	rulerSvg.setAttribute("class", "tree-ruler");
 	for (let round = 0; round <= maxQ; round += 10) {
 		const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-		text.setAttribute("x", String(14 + round * TREE_STEP));
+		text.setAttribute("x", String(14 + round * step));
 		text.setAttribute("y", "12");
 		text.setAttribute("text-anchor", "middle");
 		text.textContent = String(round + 1);
@@ -3671,7 +3674,7 @@ function renderTopicOverview() {
 	}
 
 	const bands = state.trees.map((tree) => {
-		const layout = layoutProblemTree(tree);
+		const layout = layoutProblemTree(tree, { step, maxQ });
 		return h(
 			"section",
 			{ class: tree.manual ? "tree-band is-manual" : "tree-band", dataset: { tree: tree.id } },
@@ -3752,6 +3755,7 @@ function renderTopicOverview() {
 		h(
 			"div",
 			{ class: "tree-axis-ruler" },
+			h("div", { class: "tree-axis-ruler-label", text: "刻度" }),
 			rulerSvg,
 		),
 	);

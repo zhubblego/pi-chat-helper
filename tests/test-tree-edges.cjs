@@ -75,6 +75,16 @@ function check(name, ok, detail = "") {
 	const uLayout = layoutProblemTree(umbrella);
 	check("总括型空根生成 Lane 0 虚线导轨且不崩溃", uLayout.guideRail !== null && uLayout.laneOfIssue.get("I2") === 1 && uLayout.laneOfIssue.get("I3") === 2 && uLayout.edges.some((e) => e.type === "branch" && e.toKey === "a1"));
 
+	// 自定义每轮间距与全局 maxQ（主题总览铺满主区宽度时使用）
+	const wide = layoutProblemTree(tree, { step: 40, maxQ: 8 });
+	const wideQ0 = wide.nodes.find((node) => node.qIndex === 0);
+	const wideQ1 = wide.nodes.find((node) => node.qIndex === 1);
+	check(
+		"自定义 step 与全局 maxQ：间距、宽度与刻度一致",
+		wideQ0?.x === 14 && wideQ1?.x === 54 && wide.maxQ === 8 && wide.width === 28 + 9 * 40,
+		JSON.stringify({ x0: wideQ0?.x, x1: wideQ1?.x, maxQ: wide.maxQ, width: wide.width }),
+	);
+
 	if (failed) {
 		console.error(`\n失败 ${failed} / 通过 ${passed}`);
 		process.exit(1);

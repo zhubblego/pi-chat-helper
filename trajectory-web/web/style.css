@@ -3620,8 +3620,14 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	align-items: center;
 	flex: none;
 	width: 240px;
-	padding: 2px 6px 0;
+	padding: 14px 6px 0;
 	border-right: 1px solid var(--dsw-alias-border-l1);
+	color: var(--dsw-alias-label-tertiary);
+	font: var(--dsw-font-xxxs-11);
+}
+
+.tree-axis-ruler-label {
+	margin: 0 0 2px;
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
 }
@@ -3646,6 +3652,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	display: flex;
 	align-items: flex-start;
 	gap: 0;
+	width: 100%;
 }
 
 .tree-lane-labels {
@@ -3662,7 +3669,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	align-items: center;
 	gap: 5px;
 	width: 240px;
-	height: 18px;
+	height: 20px;
 	padding: 0 6px;
 	border: 0;
 	border-radius: var(--dsw-radius-xs);
@@ -3670,7 +3677,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	color: var(--dsw-alias-label-secondary);
 	cursor: pointer;
 	text-align: start;
-	font: var(--dsw-font-xxxs-11);
+	font: var(--dsw-font-xxs-12);
 }
 
 .tree-lane-row:hover {
@@ -3724,6 +3731,8 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 
 .tree-band-canvas {
 	display: block;
+	flex: 1;
+	min-width: 0;
 	padding-left: 8px;
 }
 
@@ -4321,7 +4330,7 @@ body[data-ds-dark-theme] .tree-uncertain-badge {
 /* −/+ 折叠标记：画在节点内部（有子节点的节点才有） */
 .tree-toggle {
 	fill: var(--dsw-alias-bg-base);
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 700;
 	text-anchor: middle;
 	pointer-events: none;
