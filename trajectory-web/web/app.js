@@ -1181,6 +1181,45 @@ function updatePerspectiveButton() {
 			: "主题";
 	// 树视图给主题名加底色，突出「当前在某棵树里」
 	title.classList.toggle("is-tree", Boolean(tree));
+	const chips = el("tree-crumb-chips");
+	if (chips) {
+		if (tree) renderTreeCrumbChips(chips, tree, branch);
+		else {
+			chips.replaceChildren();
+			chips.hidden = true;
+		}
+	}
+}
+
+/** 主题内轨迹视图的子问题 chips：就地切换分支，不退回主题总览。 */
+function renderTreeCrumbChips(container, tree, branch) {
+	const layout = layoutProblemTree(tree);
+	const activeIssue = branch?.issueId ?? null;
+	const chip = (issue) => {
+		const isRoot = issue.id === tree.id;
+		const active = isRoot ? !activeIssue : activeIssue === issue.id;
+		const color = layout.colorOfIssue.get(issue.id) ?? "";
+		return h(
+			"button",
+			{
+				class: `tree-crumb-chip${active ? " is-active" : ""}`,
+				type: "button",
+				title: issue.goal || issue.title,
+				onclick: () => enterTree(tree.id, Number(issue.firstQ) || 0, isRoot ? null : issue.id),
+			},
+			h("span", { class: "tree-crumb-chip-dot", style: color ? `background:${color}` : "" }),
+			h("span", { class: "tree-crumb-chip-name", text: isRoot ? `${issue.id} 全部` : `${issue.id} ${issue.title}` }),
+		);
+	};
+	const nodes = [];
+	const root = layout.issues.find((issue) => issue.id === tree.id) ?? layout.issues[0];
+	if (root) nodes.push(chip(root));
+	for (const issue of layout.issues) {
+		if (issue.id === tree.id || !issue.parentId) continue;
+		nodes.push(chip(issue));
+	}
+	container.replaceChildren(...nodes);
+	container.hidden = nodes.length <= 1;
 }
 
 // ---------------------------------------------------------------- 问题树（主题视图：拆分 + 视图）
@@ -3066,37 +3105,15 @@ function treeLaneLabels(tree, layout, canvas) {
 			event.stopPropagation();
 			enterTree(tree.id, Number(issue.firstQ) || 0, isRoot ? null : issue.id);
 		});
+		if (isRoot) {
+			label.addEventListener("contextmenu", (event) => {
+				event.preventDefault();
+				openTreeMenu(event.clientX, event.clientY, { treeId: tree.id, nodeKey: null });
+			});
+		}
 		labels.append(label);
 	}
 	return labels;
-}
-
-/** 泳道头的子问题 chips：直接列出 I2/I3 的名称与轮次范围，点击进入该分支。 */
-function treeBandIssues(tree, layout) {
-	const children = layout.issues.filter((issue) => issue.id !== layout.rootId && issue.parentId);
-	if (!children.length) return null;
-	const nodes = [h("span", { class: "tree-band-issues-label", text: "子问题" })];
-	for (const issue of children.slice(0, 6)) {
-		const first = (Number(issue.firstQ) || 0) + 1;
-		const last = (Number(issue.lastQ) || 0) + 1;
-		const color = layout.colorOfIssue.get(issue.id) ?? "";
-		nodes.push(
-			h(
-				"button",
-				{
-					class: "tree-band-issue",
-					type: "button",
-					title: issue.goal || issue.title,
-					dataset: { issue: issue.id, tree: tree.id, round: String(Number(issue.firstQ) || 0) },
-				},
-				h("span", { class: "tree-band-issue-dot", style: color ? `background:${color}` : "" }),
-				h("span", { class: "tree-band-issue-name", text: `${issue.id} ${issue.title}` }),
-				h("span", { class: "tree-band-issue-range", text: first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮` }),
-			),
-		);
-	}
-	if (children.length > 6) nodes.push(h("span", { class: "tree-band-issues-more", text: `+${children.length - 6}` }));
-	return h("div", { class: "tree-band-issues" }, ...nodes);
 }
 
 /** 折叠：脑图式收起该节点的所有下游节点与子问题（沿 visual parent 链）。 */
@@ -3540,35 +3557,10 @@ function renderTopicOverview() {
 	}
 
 	const bands = state.trees.map((tree) => {
-		const rounds = tree.rounds ?? [];
-		const first = rounds[0];
-		const last = rounds[rounds.length - 1];
-		const lo = first ? first.qIndex + 1 : 0;
-		const hi = last ? last.qIndex + 1 : 0;
-		const range = lo === hi ? `第 ${lo} 轮` : `${rounds.length} 轮（${lo}–${hi} 区间）`;
-		const subIssues = Math.max(0, (tree.issues?.length ?? 1) - 1);
-		const headTitle = tree.goal ? `${tree.title}\n目标：${tree.goal}` : tree.title;
 		const layout = layoutProblemTree(tree);
 		return h(
 			"section",
 			{ class: tree.manual ? "tree-band is-manual" : "tree-band", dataset: { tree: tree.id } },
-			h(
-				"div",
-				{ class: "tree-band-head" },
-				h(
-					"button",
-					{ class: "tree-band-title-btn", type: "button", dataset: { bandHead: tree.id }, title: headTitle },
-					h("span", { class: "tree-band-title", text: tree.title }),
-					h(
-						"span",
-						{ class: "tree-band-meta" },
-						tree.manual ? h("span", { class: "tree-band-manual", text: "手动" }) : null,
-						h("span", { text: range }),
-						subIssues ? h("span", { text: `${subIssues} 个子问题` }) : null,
-					),
-				),
-				treeBandIssues(tree, layout),
-			),
 			(() => {
 				const canvas = treeCanvas(tree, layout);
 				const collapsedFor = () =>
@@ -3640,7 +3632,7 @@ function renderTopicOverview() {
 			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
 			h("span", {
 				class: "muted tree-graph-hint",
-				text: "左侧泳道名=问题层级（缩进即子问题）；泳道头子问题可点击进入；悬停高亮子问题；点有后续的节点收起/展开；末节点进入；右键调整",
+				text: "左侧泳道名=问题层级（缩进即子问题）；悬停高亮子问题；点有后续的节点收起/展开；末节点进入；右键调整",
 			}),
 		),
 		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
@@ -3677,28 +3669,14 @@ function renderTopicOverview() {
 	graph.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
 		if (target?.closest(".tree-node-group")) return;
-		const issueChip = target?.closest(".tree-band-issue");
-		if (issueChip) {
-			enterTree(issueChip.dataset.tree, Number(issueChip.dataset.round) || 0, issueChip.dataset.issue);
-			return;
-		}
-		const bandHead = target?.closest("[data-band-head]");
-		if (bandHead) enterTree(bandHead.dataset.bandHead);
 	});
 	graph.addEventListener("contextmenu", (event) => {
 		tip.hidden = true; // 右键菜单出现时立刻收起悬停提示，避免两层浮层叠着
 		const target = event.target instanceof Element ? event.target : null;
-		if (target?.closest(".tree-band-issue")) return;
 		const group = target?.closest(".tree-node-group");
-		const bandHead = target?.closest("[data-band-head]");
 		if (group) {
 			event.preventDefault();
 			openTreeMenu(event.clientX, event.clientY, { treeId: group.dataset.tree, nodeKey: group.dataset.key });
-			return;
-		}
-		if (bandHead) {
-			event.preventDefault();
-			openTreeMenu(event.clientX, event.clientY, { treeId: bandHead.dataset.bandHead, nodeKey: null });
 		}
 	});
 }
@@ -3876,16 +3854,10 @@ function renderMain() {
 					}),
 				);
 			}
-			return h(
-				"section",
-				{ class: `question${folded ? " folded" : ""}${roundCropped ? " is-cropped" : ""}`, id: `q-${q.index}`, dataset: { q: String(q.index) } },
-				h(
-					"header",
-					{ class: "q-head" },
-					...headerControls,
-					h("span", { class: "q-caret", text: folded ? "▸" : "▾", "aria-hidden": "true" }),
-					h("span", { class: "q-no", text: roundLabel, title: folded ? "点击展开本轮" : "点击收起本轮", role: "button", tabindex: 0 }),
-					summarized ? h(
+			const roundNo = h("span", { class: "q-no", text: roundLabel, title: folded ? "点击展开本轮" : "点击收起本轮", role: "button", tabindex: 0 });
+			const caret = h("span", { class: "q-caret", text: folded ? "▸" : "▾", "aria-hidden": "true" });
+			const digest = summarized
+				? h(
 						"span",
 						{
 							class: "q-digest",
@@ -3895,10 +3867,19 @@ function renderMain() {
 							dataset: { summary: state.summaryZone.compId },
 							title: `这轮已被压缩，模型上下文看不到；点击跳到摘要（第 ${state.summaryZone.compQIndex + 1} 轮）`,
 						},
-					) : null,
-					h("span", { class: "q-time", text: fmtTime(q.ts) || "" }),
-					h("span", { class: "q-stats", text: qStats(q) }),
-			),
+					)
+				: null;
+			const timeNode = h("span", { class: "q-time", text: fmtTime(q.ts) || "" });
+			const statsNode = h("span", { class: "q-stats", text: qStats(q) });
+			// 主题视图：轮次号放第一列，控件与折叠箭头后置
+			const inTreeView = Boolean(state.treeId);
+			const headChildren = inTreeView
+				? [roundNo, caret, ...headerControls, digest, timeNode, statsNode]
+				: [...headerControls, caret, roundNo, digest, timeNode, statsNode];
+			return h(
+				"section",
+				{ class: `question${folded ? " folded" : ""}${roundCropped ? " is-cropped" : ""}`, id: `q-${q.index}`, dataset: { q: String(q.index) } },
+				h("header", { class: `q-head${inTreeView ? " is-tree" : ""}` }, ...headChildren),
 				h("div", { class: "q-body" }, body),
 			);
 		})

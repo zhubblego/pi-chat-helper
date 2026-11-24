@@ -1197,6 +1197,12 @@ body[data-ds-dark-theme] .ev-check:indeterminate {
 	z-index: 2;
 }
 
+/* 主题视图：轮次号作第一列，固定宽度对齐 */
+.q-head.is-tree .q-no {
+	flex: none;
+	min-width: 64px;
+}
+
 .q-head .q-stats {
 	margin-left: auto;
 	color: var(--dsw-alias-label-tertiary);
@@ -3527,6 +3533,54 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	color: var(--dsw-static-deepseek-300);
 }
 
+/* 主题内轨迹视图：子问题 chips（就地切换分支） */
+.tree-crumb-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+	overflow: hidden;
+}
+
+.tree-crumb-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	max-width: 260px;
+	padding: 1px 8px;
+	border: 1px solid var(--dsw-alias-border-l1);
+	border-radius: 999px;
+	background: var(--dsw-alias-bg-layer-1);
+	color: var(--dsw-alias-label-secondary);
+	cursor: pointer;
+	font: var(--dsw-font-xxxs-11);
+}
+
+.tree-crumb-chip:hover {
+	background: var(--dsw-alias-interactive-bg-hover);
+	color: var(--dsw-alias-label-primary);
+}
+
+.tree-crumb-chip.is-active {
+	border-color: var(--dsw-alias-state-business-primary);
+	background: rgba(47, 122, 229, 0.08);
+	color: var(--dsw-alias-state-business-primary);
+}
+
+.tree-crumb-chip-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--dsw-alias-state-business-primary);
+}
+
+.tree-crumb-chip-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 /* 主题总览：整页树图（每条泳道一棵树，横向按轮次对齐） */
 .tree-graph {
 	position: relative;
@@ -3572,87 +3626,6 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	min-width: 100%;
 	padding: 6px 0 10px;
 	border-top: 1px solid var(--dsw-alias-border-l1);
-}
-
-.tree-band-head {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	width: 100%;
-	max-width: 900px;
-	padding: 4px 2px 6px;
-}
-
-.tree-band-title-btn {
-	display: flex;
-	align-items: baseline;
-	gap: 12px;
-	width: 100%;
-	padding: 0;
-	border: 0;
-	background: none;
-	color: var(--dsw-alias-label-primary);
-	cursor: pointer;
-	text-align: start;
-}
-
-.tree-band-title-btn:hover .tree-band-title {
-	color: var(--dsw-alias-state-business-primary);
-}
-
-.tree-band-issues {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 6px;
-}
-
-.tree-band-issues-label {
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
-}
-
-.tree-band-issue {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	max-width: 340px;
-	padding: 1px 7px;
-	border: 1px solid var(--dsw-alias-border-l1);
-	border-radius: var(--dsw-radius-sm);
-	background: var(--dsw-alias-bg-layer-1);
-	color: var(--dsw-alias-label-secondary);
-	cursor: pointer;
-	font: var(--dsw-font-xxxs-11);
-}
-
-.tree-band-issue:hover {
-	background: var(--dsw-alias-interactive-bg-hover);
-	color: var(--dsw-alias-label-primary);
-}
-
-.tree-band-issue-dot {
-	flex: none;
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	background: var(--dsw-alias-state-business-primary);
-}
-
-.tree-band-issue-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.tree-band-issue-range {
-	flex: none;
-	color: var(--dsw-alias-label-tertiary);
-}
-
-.tree-band-issues-more {
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
 }
 
 .tree-band-body {
