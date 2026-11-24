@@ -3637,18 +3637,18 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-lane-labels {
 	position: relative;
 	flex: none;
-	width: 210px;
+	width: 320px;
 }
 
-.tree-lane-label {
+.tree-lane-row {
 	position: absolute;
 	left: 0;
 	display: flex;
 	align-items: center;
-	gap: 6px;
-	width: 210px;
+	gap: 8px;
+	width: 320px;
 	height: 18px;
-	padding: 0 6px 0 8px;
+	padding: 0 6px;
 	border: 0;
 	border-radius: var(--dsw-radius-xs);
 	background: transparent;
@@ -3658,14 +3658,35 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	font: var(--dsw-font-xxxs-11);
 }
 
-.tree-lane-label:hover {
+.tree-lane-row:hover {
 	background: var(--dsw-alias-interactive-bg-hover);
 	color: var(--dsw-alias-label-primary);
 }
 
-.tree-lane-label.is-root {
-	color: var(--dsw-alias-label-primary);
-	font: var(--dsw-font-xxs-12);
+.tree-lane-row.is-collapsed {
+	color: var(--dsw-alias-label-tertiary);
+}
+
+.tree-lane-range {
+	flex: none;
+	width: 72px;
+	text-align: right;
+	color: var(--dsw-alias-label-tertiary);
+	font-family: var(--ds-font-family-code);
+}
+
+.tree-lane-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+}
+
+.tree-lane-caret {
+	flex: none;
+	color: var(--dsw-alias-label-tertiary);
+	font: 9px/1 var(--ds-font-family-code);
 }
 
 .tree-lane-dot {
@@ -3684,24 +3705,9 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	white-space: nowrap;
 }
 
-.tree-lane-range {
-	flex: none;
-	color: var(--dsw-alias-label-tertiary);
-}
-
-.tree-band-title {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font: var(--dsw-font-xs-strong-13);
-}
-
-.tree-band-meta {
-	display: flex;
-	gap: 8px;
-	flex: none;
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
+.tree-lane-name.is-root {
+	color: var(--dsw-alias-label-primary);
+	font: var(--dsw-font-xxs-12);
 }
 
 .tree-band-canvas {
@@ -4468,11 +4474,6 @@ body[data-ds-dark-theme] .question.is-flash {
 .tree-node-group.is-manual .tree-node {
 	stroke: var(--dsw-alias-state-warn-primary);
 	stroke-width: 2;
-}
-
-/* 手动创建/合并出来的主题：标题旁标「手动」 */
-.tree-band-manual {
-	color: var(--dsw-alias-state-warn-primary);
 }
 
 /* 主题页头部的「手动调整 N 处 · 恢复自动」 */
