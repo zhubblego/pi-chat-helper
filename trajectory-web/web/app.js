@@ -3121,10 +3121,7 @@ function treeLaneLabels(tree, layout, canvas) {
 				dataset: { issue: issue.id },
 				"aria-expanded": "true",
 			},
-			h("span", { class: "tree-lane-range", text: first === last ? `第 ${first} 轮` : `第 ${first}–${last} 轮` }),
-			h(
-				"span",
-				{ class: "tree-lane-main", style: `padding-left:${depth * 14}px` },
+			h("span", { class: "tree-lane-main", style: `padding-left:${depth * 14}px` },
 				h("span", { class: "tree-lane-caret", text: "▾", "aria-hidden": "true" }),
 				h("span", { class: "tree-lane-dot", style: color ? `background:${color}` : "" }),
 				h("span", { class: `tree-lane-name${isRoot ? " is-root" : ""}`, text: `${isRoot ? "" : `${issue.id} `}${issue.title}` }),
@@ -3676,8 +3673,7 @@ function renderTopicOverview() {
 		h(
 			"div",
 			{ class: "tree-axis-labels" },
-			h("span", { class: "tree-axis-range", text: "轮次" }),
-			h("span", { class: "tree-axis-name", text: "问题" }),
+			h("span", { class: "tree-axis-name", text: "问题树" }),
 		),
 		h(
 			"div",

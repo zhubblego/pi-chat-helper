@@ -854,7 +854,9 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("function renderTreeCrumbChips(") &&
 			appSource.includes("tree-crumb-chips") &&
 			styleSource.includes(".tree-lane-row") &&
-			styleSource.includes(".tree-lane-range") &&
+			styleSource.includes(".tree-lane-main") &&
+			!styleSource.includes(".tree-lane-range") &&
+			!styleSource.includes(".tree-axis-range") &&
 			appSource.includes("treeIssueCollapsed") &&
 			styleSource.includes(".tree-crumb-chip") &&
 			styleSource.includes(".q-head.is-tree .q-no") &&

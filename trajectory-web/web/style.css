@@ -3609,7 +3609,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-axis-head {
 	display: flex;
 	align-items: flex-start;
-	gap: 8px;
+	gap: 0;
 	width: max-content;
 	min-width: 100%;
 	padding: 0 0 2px;
@@ -3618,18 +3618,12 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-axis-labels {
 	display: flex;
 	align-items: center;
-	gap: 8px;
 	flex: none;
-	width: 320px;
+	width: 240px;
 	padding: 15px 6px 0;
+	border-right: 1px solid var(--dsw-alias-border-l1);
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
-}
-
-.tree-axis-range {
-	flex: none;
-	width: 72px;
-	text-align: right;
 }
 
 .tree-axis-name {
@@ -3638,6 +3632,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 
 .tree-axis-ruler {
 	flex: none;
+	padding-left: 8px;
 }
 
 .tree-axis-ruler-title {
@@ -3656,13 +3651,14 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-band-body {
 	display: flex;
 	align-items: flex-start;
-	gap: 8px;
+	gap: 0;
 }
 
 .tree-lane-labels {
 	position: relative;
 	flex: none;
-	width: 320px;
+	width: 240px;
+	border-right: 1px solid var(--dsw-alias-border-l1);
 }
 
 .tree-lane-row {
@@ -3670,8 +3666,8 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	left: 0;
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	width: 320px;
+	gap: 5px;
+	width: 240px;
 	height: 18px;
 	padding: 0 6px;
 	border: 0;
@@ -3690,14 +3686,6 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 
 .tree-lane-row.is-collapsed {
 	color: var(--dsw-alias-label-tertiary);
-}
-
-.tree-lane-range {
-	flex: none;
-	width: 72px;
-	text-align: right;
-	color: var(--dsw-alias-label-tertiary);
-	font-family: var(--ds-font-family-code);
 }
 
 .tree-lane-main {
@@ -3737,6 +3725,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 
 .tree-band-canvas {
 	display: block;
+	padding-left: 8px;
 }
 
 .tree-canvas {
