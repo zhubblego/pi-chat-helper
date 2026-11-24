@@ -3665,6 +3665,37 @@ details summary {
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
 	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.04em;
+}
+
+.tree-ruler text {
+	fill: var(--dsw-alias-label-tertiary);
+}
+
+.tree-ruler text.is-last {
+	fill: var(--dsw-alias-state-business-primary);
+	font-weight: 600;
+}
+
+.tree-ruler-line {
+	stroke: var(--dsw-alias-border-l2);
+	stroke-width: 1;
+	stroke-dasharray: 2 5;
+	opacity: 0.6;
+}
+
+.tree-ruler-dot {
+	fill: var(--dsw-alias-border-l2);
+}
+
+.tree-ruler-dot.is-last {
+	fill: var(--dsw-alias-state-business-primary);
+}
+
+.tree-ruler-halo {
+	fill: var(--dsw-alias-state-business-primary);
+	opacity: 0.14;
 }
 
 /* 问题树列与画布之间的拖动分隔条 */
@@ -3685,12 +3716,14 @@ details summary {
 	bottom: 0;
 	left: 2.5px;
 	width: 1px;
+	border-radius: 999px;
 	background: transparent;
+	transition: background 0.15s ease;
 }
 
 .tree-splitter:hover::before,
 .tree-splitter.is-dragging::before {
-	background: var(--dsw-alias-state-business-primary);
+	background: var(--dsw-alias-border-l3);
 }
 
 /* 列头：轮次 / 问题 / 具体轮次刻度（刻度与画布节点同 x） */

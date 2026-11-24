@@ -1080,7 +1080,7 @@ function renderPerspectiveMenu() {
 						role: "menuitemradio",
 						"aria-checked": String(state.treeArchive),
 						dataset: { mode: "topics", archive: "1" },
-						title: "查看不参与主题的轮次（已移出）",
+						title: "查看不参与问题的轮次（已移出）",
 					},
 					svgIcon("archive", "menu-item-icon"),
 					h("span", { class: "menu-item-label", text: "已移出" }),
@@ -1092,7 +1092,7 @@ function renderPerspectiveMenu() {
 		return wrap;
 	};
 	const general = submenu("general", "通用");
-	const topics = submenu("topics", "主题");
+	const topics = submenu("topics", "问题");
 	general.querySelector(".perspective-parent").prepend(svgIcon("all", "menu-item-icon"));
 	topics.querySelector(".perspective-parent").prepend(svgIcon("tree", "menu-item-icon"));
 	nodes.push(general, topics);
@@ -1168,11 +1168,11 @@ function updatePerspectiveButton() {
 	const inTopics = state.treeOverview || Boolean(tree) || state.treeArchive;
 	el("perspective-label").textContent = "视图";
 	el("perspective-btn").title = tree
-		? `当前主题：${tree.title}（点开切换）`
+		? `当前问题：${tree.title}（点开切换）`
 		: state.treeArchive
 			? "已移出的轮次（点开切换）"
 			: state.treeOverview
-				? "主题总览（点开切换）"
+				? "问题总览（点开切换）"
 				: `切换视图（当前：${opt.label}）：${opt.title}`;
 	const crumb = el("tree-crumb");
 	if (!crumb) return;
@@ -1191,7 +1191,7 @@ function updatePerspectiveButton() {
 	// 树视图由 chips 充当面包屑（根问题标题即当前主题），不再单独显示「主题：…」
 	title.hidden = Boolean(tree);
 	if (tree) title.textContent = "";
-	else title.textContent = state.treeArchive ? "已移出" : "主题";
+	else title.textContent = state.treeArchive ? "已移出" : "问题";
 	const chips = el("tree-crumb-chips");
 	if (chips) {
 		if (tree) renderTreeCrumbChips(chips, tree, branch);
@@ -1399,8 +1399,8 @@ function setSplitButton(label, options = {}) {
 	btn.title =
 		options.title ||
 		(options.busy
-			? "正在分析问题树：点击展开菜单查看状态或取消"
-			: "问题树拆分：点击选择执行或查看状态");
+			? "正在分析问题：点击展开菜单查看状态或取消"
+			: "问题拆分：点击选择执行或查看状态");
 	if (state.splitOpen) renderSplitMenu();
 }
 
@@ -1408,15 +1408,15 @@ function syncSplitButtonFromJob(snap) {
 	if (state.splitJob) {
 		const b = snap?.batches > 0 ? ` ${snap.batch || 1}/${snap.batches}` : "";
 		const sec = snap?.elapsedMs ? ` · ${Math.floor(snap.elapsedMs / 1000)}s` : "";
-		setSplitButton(`拆分${b}`, { busy: true, title: `正在分析问题树${b}${sec}（点击打开状态框）` });
+		setSplitButton(`拆分${b}`, { busy: true, title: `正在分析问题${b}${sec}（点击打开状态框）` });
 		return;
 	}
 	if (snap?.status === "paused") {
-		setSplitButton("拆分·暂停", { busy: false, title: "问题树拆分已暂停：点击打开状态框继续或丢弃" });
+		setSplitButton("拆分·暂停", { busy: false, title: "问题拆分已暂停：点击打开状态框继续或丢弃" });
 		return;
 	}
 	if (snap?.status === "ready") {
-		setSplitButton("拆分·待确认", { busy: false, title: "问题树拆分已完成：点击打开状态框确认覆盖" });
+		setSplitButton("拆分·待确认", { busy: false, title: "问题拆分已完成：点击打开状态框确认覆盖" });
 		return;
 	}
 	setSplitButton("拆分");
@@ -1443,9 +1443,9 @@ function renderSplitMenu() {
 		? "正在拆分：点击取消本次执行（保留已分析批次，可在状态框继续）"
 		: paused
 			? "继续已暂停的拆分（待确认覆盖时打开状态框）"
-			: "按模型分析用户提问并构建问题树";
+			: "按模型分析用户提问并构建问题与子问题";
 	const statusHint = running ? "进行中" : snap?.status === "paused" ? "已暂停" : snap?.status === "ready" ? "待确认" : "";
-	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "问题树拆分" })];
+	const nodes = [h("div", { class: "menu-label", role: "presentation", text: "问题拆分" })];
 	nodes.push(
 		h(
 			"button",
@@ -1483,7 +1483,7 @@ function renderSplitMenu() {
 				class: "menu-item",
 				type: "button",
 				role: "menuitem",
-				title: "打开设置：主题树、拆分模型、刻度间距等",
+				title: "打开设置：问题、拆分模型、刻度间距等",
 				dataset: { splitAction: "config" },
 			},
 			svgIcon("settings", "menu-item-icon"),
@@ -1563,7 +1563,7 @@ async function continueSplitJob(jobId, body = {}) {
 		if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
 		attachSplitPolling(data.jobId, data);
 		openSplitStatusDialog(data);
-		setSync("已继续分析问题树…", "ok");
+		setSync("已继续分析问题…", "ok");
 	} catch (err) {
 		setSync(`续跑失败：${err.message}`, "err");
 	}
@@ -1684,18 +1684,18 @@ function closeSplitStatusDialog() {
 }
 
 function splitStatusTitleOf(snap) {
-	if (!snap || snap.status === "idle") return "问题树拆分状态";
-	if (snap.status === "running") return "正在分析问题树";
+	if (!snap || snap.status === "idle") return "问题拆分状态";
+	if (snap.status === "running") return "正在分析问题";
 	if (snap.status === "paused") {
 		if (snap.pauseReason === "budget") return "已达本次 token 预算上限";
 		if (snap.pauseReason === "error") return "本批分析出错，已安全暂停";
-		return "问题树拆分已暂停";
+		return "问题拆分已暂停";
 	}
 	if (snap.status === "ready") return "拆分已完成（待确认覆盖）";
-	if (snap.status === "done") return "问题树拆分完成";
-	if (snap.status === "interrupted") return "问题树拆分已中断";
+	if (snap.status === "done") return "问题拆分完成";
+	if (snap.status === "interrupted") return "问题拆分已中断";
 	if (snap.status === "cancelled") return "拆分已取消";
-	return "问题树拆分状态";
+	return "问题拆分状态";
 }
 
 function renderSplitStatusDialog(snap) {
@@ -1887,7 +1887,7 @@ function renderSplitStatusDialog(snap) {
 			h("button", {
 				class: "kb-btn is-danger-solid",
 				type: "button",
-				text: "查看主题视图",
+				text: "查看问题视图",
 				onclick: () => {
 					closeSplitStatusDialog();
 					openTopics();
@@ -2374,7 +2374,7 @@ function openSplitStatusDialog(snap) {
 		{ class: "settings-overlay tree-status-modal" },
 		h(
 			"article",
-			{ class: "settings-dialog", role: "dialog", "aria-modal": "true", "aria-label": "问题树拆分状态" },
+			{ class: "settings-dialog", role: "dialog", "aria-modal": "true", "aria-label": "问题拆分状态" },
 			h(
 				"header",
 				{ class: "settings-head" },
@@ -2425,11 +2425,11 @@ function openSplitQuoteDialog(initialQuote) {
 		{ class: "settings-overlay tree-quote-modal" },
 		h(
 			"article",
-			{ class: "settings-dialog", role: "dialog", "aria-modal": "true", "aria-label": "确认问题树拆分报价" },
+			{ class: "settings-dialog", role: "dialog", "aria-modal": "true", "aria-label": "确认问题拆分报价" },
 			h(
 				"header",
 				{ class: "settings-head" },
-				h("span", { class: "settings-title", text: "确认问题树拆分" }),
+				h("span", { class: "settings-title", text: "确认问题拆分" }),
 				h("button", { class: "dv-tool-btn", type: "button", title: "关闭", "aria-label": "关闭", text: "✕", onclick: close }),
 			),
 			bodyEl,
@@ -3448,12 +3448,12 @@ function openTreeResetConfirm() {
 		{ class: "settings-overlay tree-reset-confirm" },
 		h(
 			"article",
-			{ class: "settings-dialog tree-confirm", role: "alertdialog", "aria-modal": "true", "aria-label": "恢复主题确认" },
+			{ class: "settings-dialog tree-confirm", role: "alertdialog", "aria-modal": "true", "aria-label": "恢复问题确认" },
 			h("header", { class: "settings-head" }, h("span", { class: "settings-title", text: "恢复自动调整" })),
 			h(
 				"div",
 				{ class: "settings-body" },
-				h("p", { class: "tree-confirm-text", text: `将清除本会话的 ${state.treesOverrideCount} 处人工调整，问题树回到模型拆分结果。底稿不受影响。` }),
+				h("p", { class: "tree-confirm-text", text: `将清除本会话的 ${state.treesOverrideCount} 处人工调整，问题回到模型拆分结果。底稿不受影响。` }),
 				h(
 					"div",
 					{ class: "tree-confirm-actions" },
@@ -3619,7 +3619,7 @@ function renderTreeMenu() {
 			if (!inTree.length && !others.length) menu.append(item("没有其它问题", () => {}, { disabled: true }));
 		} else if (ctx.view === "exclude") {
 			menu.append(
-				h("div", { class: "menu-label", text: "不参与主题" }),
+				h("div", { class: "menu-label", text: "不参与问题" }),
 				item("← 返回", back),
 				item("只隐藏这一轮", () => {
 					closeTreeMenu();
@@ -3663,7 +3663,7 @@ function renderTreeMenu() {
 						onSubmit: (title) => treePatchIssue(round.issueId, { title }),
 					});
 				}),
-				item("不参与主题", () => {
+				item("不参与问题", () => {
 					ctx.view = "exclude";
 					renderTreeMenu();
 				}),
@@ -3690,12 +3690,12 @@ function renderTopicOverview() {
 			h(
 				"div",
 				{ class: "empty" },
-				h("div", { text: "还没有问题树" }),
+				h("div", { text: "还没有问题" }),
 				h("div", {
 					class: "muted",
 					text: state.treesExcluded.length
-						? "当前没有可见轮次；「视图 → 主题 → 已移出」可查看归档"
-						: "先在右上角「设置」中配置拆分模型与每次分析轮数，再点工具栏「拆分」构建问题树",
+						? "当前没有可见轮次；「视图 → 问题 → 已移出」可查看归档"
+						: "先在「拆分 → 配置」中配置拆分模型与每次分析轮数，再点「拆分 → 执行」构建问题与子问题",
 				}),
 			),
 		);
@@ -3709,19 +3709,46 @@ function renderTopicOverview() {
 	const step = treeTickStep(availableWidth, maxQ, fixedStep);
 	const canvasWidth = 28 + (maxQ + 1) * step;
 
-	// 顶部轮次标尺（每 10 轮一个刻度）
+	// 顶部轮次刻度：虚线时间轴 + 里程碑圆点；最后一个刻度用主题色高亮
 	const rulerSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-	rulerSvg.setAttribute("viewBox", `0 0 ${canvasWidth} 18`);
+	rulerSvg.setAttribute("viewBox", `0 0 ${canvasWidth} 26`);
 	rulerSvg.setAttribute("width", String(canvasWidth));
-	rulerSvg.setAttribute("height", "18");
+	rulerSvg.setAttribute("height", "26");
 	rulerSvg.setAttribute("class", "tree-ruler");
-	for (let round = 0; round <= maxQ; round += 10) {
-		const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-		text.setAttribute("x", String(14 + round * step));
-		text.setAttribute("y", "12");
-		text.setAttribute("text-anchor", "middle");
-		text.textContent = String(round + 1);
-		rulerSvg.append(text);
+	const axisLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+	axisLine.setAttribute("x1", "0");
+	axisLine.setAttribute("y1", "20");
+	axisLine.setAttribute("x2", String(canvasWidth));
+	axisLine.setAttribute("y2", "20");
+	axisLine.setAttribute("class", "tree-ruler-line");
+	rulerSvg.append(axisLine);
+	const milestones = new Set();
+	for (let round = 0; round <= maxQ; round += 10) milestones.add(round);
+	milestones.add(maxQ);
+	for (const round of milestones) {
+		const x = 14 + round * step;
+		const isLast = round === maxQ;
+		if (isLast) {
+			const halo = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+			halo.setAttribute("cx", String(x));
+			halo.setAttribute("cy", "20");
+			halo.setAttribute("r", "6");
+			halo.setAttribute("class", "tree-ruler-halo");
+			rulerSvg.append(halo);
+		}
+		const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+		dot.setAttribute("cx", String(x));
+		dot.setAttribute("cy", "20");
+		dot.setAttribute("r", isLast ? "3" : "2");
+		dot.setAttribute("class", isLast ? "tree-ruler-dot is-last" : "tree-ruler-dot");
+		rulerSvg.append(dot);
+		const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+		label.setAttribute("x", String(x));
+		label.setAttribute("y", "11");
+		label.setAttribute("text-anchor", "middle");
+		if (isLast) label.setAttribute("class", "is-last");
+		label.textContent = String(round + 1);
+		rulerSvg.append(label);
 	}
 
 	const bands = state.trees.map((tree) => {
@@ -3801,7 +3828,7 @@ function renderTopicOverview() {
 		h(
 			"div",
 			{ class: "tree-axis-labels" },
-			h("span", { class: "tree-axis-name", text: "问题树" }),
+			h("span", { class: "tree-axis-name", text: "问题" }),
 		),
 		h(
 			"div",
@@ -3815,7 +3842,7 @@ function renderTopicOverview() {
 		class: "tree-splitter",
 		role: "separator",
 		"aria-orientation": "vertical",
-		title: "拖动调整问题树列宽",
+		title: "拖动调整问题列宽",
 	});
 	graphBody.append(splitter);
 	const graph = h(
@@ -3980,7 +4007,7 @@ function renderMain() {
 				text: state.treeArchive
 					? "没有已移出的轮次"
 					: state.treeId
-						? "该主题下没有可显示的轮次（可能已被裁剪或过滤）"
+						? "该问题下没有可显示的轮次（可能已被裁剪或过滤）"
 						: "该会话还没有提问（或正在加载）",
 			}),
 		);
@@ -4037,7 +4064,7 @@ function renderMain() {
 						class: "q-restore",
 						type: "button",
 						dataset: { restore: archived.entry.key },
-						title: archived.entry.hiddenIssueId ? `恢复问题「${archived.entry.issueTitle || ""}」到主题` : `恢复${roundLabel}到主题`,
+						title: archived.entry.hiddenIssueId ? `恢复问题「${archived.entry.issueTitle || ""}」到问题` : `恢复${roundLabel}到问题`,
 						onclick: (event) => {
 							event.stopPropagation();
 							if (archived.entry.hiddenIssueId) void treePatchIssue(archived.entry.hiddenIssueId, { hidden: false });

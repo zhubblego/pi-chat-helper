@@ -132,7 +132,7 @@
 					<span id="distill-label">蒸馏</span>
 				</button>
 				<div id="split-root" class="menu-root">
-					<button id="split-btn" class="tb-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="问题树拆分：执行或查看状态">
+					<button id="split-btn" class="tb-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="问题拆分：执行或查看状态">
 						<svg class="tb-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.8 6h3.2M5 6l2-2.6h3.2M5 6l2 2.6h3.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/><circle cx="1.8" cy="6" r="0.9" fill="currentColor"/></svg>
 						<span id="split-label">拆分</span>
 					</button>
@@ -287,11 +287,11 @@
 			</header>
 			<div class="settings-body">
 				<section class="settings-section">
-					<h3>主题树</h3>
+					<h3>问题</h3>
 					<div class="settings-row">
 						<div class="settings-row-label">
 							<span>拆分模型</span>
-							<small>用于按批分析用户提问、构建问题树</small>
+							<small>用于按批分析用户提问、构建问题与子问题</small>
 						</div>
 						<div id="settings-tree-model-root" class="menu-root">
 							<button id="settings-tree-model" class="tb-btn settings-select" type="button" aria-haspopup="menu" aria-expanded="false">
@@ -332,14 +332,14 @@
 					<div class="settings-row">
 						<div class="settings-row-label">
 							<span>刻度间距</span>
-							<small>问题树每轮之间的横向距离；「自动」铺满主区，拖动滑块可固定间距（8–120px）</small>
+							<small>问题每轮之间的横向距离；「自动」铺满主区，拖动滑块可固定间距（8–120px）</small>
 						</div>
 						<div class="settings-range-wrap">
 							<label class="settings-auto">
 								<input id="settings-tree-tick-auto" type="checkbox" aria-label="刻度间距自动" />
 								<span>自动</span>
 							</label>
-							<input id="settings-tree-tick-step" class="settings-range" type="range" min="24" max="120" step="8" value="40" aria-label="问题树刻度间距" />
+							<input id="settings-tree-tick-step" class="settings-range" type="range" min="24" max="120" step="8" value="40" aria-label="问题刻度间距" />
 							<span id="settings-tree-tick-step-label" class="settings-range-value">自动</span>
 						</div>
 					</div>
@@ -348,7 +348,7 @@
 		</article>
 	</div>
 	<div id="tree-confirm" class="settings-overlay" hidden>
-		<article class="settings-dialog tree-confirm" role="alertdialog" aria-modal="true" aria-label="覆盖主题确认">
+		<article class="settings-dialog tree-confirm" role="alertdialog" aria-modal="true" aria-label="覆盖问题确认">
 			<header class="settings-head">
 				<span class="settings-title">拆分已完成</span>
 			</header>

@@ -881,6 +881,9 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("settings-tree-tick-auto") &&
 			styleSource.includes(".settings-range") &&
 			styleSource.includes(".tree-lane-row") &&
+			appSource.includes("tree-ruler-halo") &&
+			styleSource.includes(".tree-ruler-dot") &&
+			styleSource.includes("--dsw-alias-border-l3") &&
 			styleSource.includes(".tree-lane-row.is-selected") &&
 			styleSource.includes(".tree-lane-main") &&
 			!styleSource.includes(".tree-lane-range") &&
