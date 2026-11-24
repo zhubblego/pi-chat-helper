@@ -3673,13 +3673,6 @@ function renderTopicOverview() {
 		text.textContent = String(round + 1);
 		rulerSvg.append(text);
 	}
-	const rulerLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
-	rulerLine.setAttribute("x1", "0");
-	rulerLine.setAttribute("y1", "17");
-	rulerLine.setAttribute("x2", String(canvasWidth));
-	rulerLine.setAttribute("y2", "17");
-	rulerLine.setAttribute("class", "tree-ruler-line");
-	rulerSvg.append(rulerLine);
 
 	const bands = state.trees.map((tree) => {
 		const layout = layoutProblemTree(tree, { step, maxQ });

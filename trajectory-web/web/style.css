@@ -3606,11 +3606,6 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	font: var(--dsw-font-xxxs-11);
 }
 
-.tree-ruler-line {
-	stroke: var(--dsw-alias-border-l1);
-	stroke-width: 1;
-}
-
 /* 问题树列与画布之间的拖动分隔条 */
 .tree-splitter {
 	position: absolute;

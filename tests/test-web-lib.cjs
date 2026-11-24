@@ -856,7 +856,6 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-splitter") &&
 			appSource.includes("treeLabelWidth") &&
 			styleSource.includes("--tree-label-width") &&
-			styleSource.includes(".tree-ruler-line") &&
 			appSource.includes("availableWidth") &&
 			appSource.includes("layoutProblemTree(tree, { step, maxQ })") &&
 			appSource.includes("function treeLaneLabels(") &&
