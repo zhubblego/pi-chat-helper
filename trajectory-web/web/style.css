@@ -3594,29 +3594,54 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	margin-bottom: 12px;
 }
 
-.tree-graph-head h2 {
-	margin: 0;
-	font: var(--dsw-font-xl-strong-18);
-	color: var(--dsw-alias-label-primary);
-}
-
-.tree-graph-hint {
-	margin-left: auto;
-	font: var(--dsw-font-xxxs-11);
-}
-
 .tree-graph-body {
 	overflow-x: auto;
 	overscroll-behavior-x: contain;
 }
 
-.tree-ruler-row {
-	margin: 0 0 6px;
-	padding-left: 0;
-}
-
 .tree-ruler {
 	display: block;
+	color: var(--dsw-alias-label-tertiary);
+	font: var(--dsw-font-xxxs-11);
+}
+
+/* 列头：轮次 / 问题 / 具体轮次刻度（刻度与画布节点同 x） */
+.tree-axis-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	width: max-content;
+	min-width: 100%;
+	padding: 0 0 2px;
+}
+
+.tree-axis-labels {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	width: 320px;
+	padding: 15px 6px 0;
+	color: var(--dsw-alias-label-tertiary);
+	font: var(--dsw-font-xxxs-11);
+}
+
+.tree-axis-range {
+	flex: none;
+	width: 72px;
+	text-align: right;
+}
+
+.tree-axis-name {
+	flex: 1;
+}
+
+.tree-axis-ruler {
+	flex: none;
+}
+
+.tree-axis-ruler-title {
+	margin: 0 0 2px;
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
 }

@@ -846,6 +846,10 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-edge.is-trunk") &&
 			styleSource.includes(".tree-edge.is-link") &&
 			styleSource.includes(".tree-band") &&
+			appSource.includes("tree-axis-head") &&
+			appSource.includes("具体轮次刻度") &&
+			styleSource.includes(".tree-axis-head") &&
+			styleSource.includes(".tree-axis-ruler") &&
 			appSource.includes("function treeLaneLabels(") &&
 			appSource.includes("function renderTreeCrumbChips(") &&
 			appSource.includes("tree-crumb-chips") &&

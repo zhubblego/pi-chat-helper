@@ -3585,7 +3585,7 @@ function renderTopicOverview() {
 	}
 	let maxQ = 0;
 	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
-	const canvasWidth = 24 + (maxQ + 1) * TREE_STEP;
+	const canvasWidth = 28 + (maxQ + 1) * TREE_STEP;
 
 	// 顶部轮次标尺（每 10 轮一个刻度）
 	const rulerSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -3595,7 +3595,7 @@ function renderTopicOverview() {
 	rulerSvg.setAttribute("class", "tree-ruler");
 	for (let round = 0; round <= maxQ; round += 10) {
 		const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-		text.setAttribute("x", String(12 + round * TREE_STEP));
+		text.setAttribute("x", String(14 + round * TREE_STEP));
 		text.setAttribute("y", "12");
 		text.setAttribute("text-anchor", "middle");
 		text.textContent = String(round + 1);
@@ -3647,39 +3647,51 @@ function renderTopicOverview() {
 		);
 	});
 
+	const headNodes = [
+		state.treesStale ? h("span", { class: "tree-stale", text: "提示词已更新，建议重新拆分" }) : null,
+		state.treesUncertainCount ? h("span", { class: "tree-uncertain-badge", text: `待确认 ${state.treesUncertainCount} 轮` }) : null,
+		state.treesActiveJob?.status === "paused"
+			? h("button", {
+					class: "tree-manual-btn",
+					type: "button",
+					text: `有暂停的拆分（${state.treesActiveJob.processed}/${state.treesActiveJob.total}）· 继续`,
+					onclick: () => openSplitPauseDialog(state.treesActiveJob),
+				})
+			: null,
+		state.treesStaleOverrides ? h("span", { class: "tree-stale", text: `${state.treesStaleOverrides} 条人工调整已失效` }) : null,
+		state.treesOverrideCount
+			? h(
+					"button",
+					{ class: "tree-manual-btn", type: "button", title: "清除本会话的全部人工调整", onclick: openTreeResetConfirm },
+					`手动调整 ${state.treesOverrideCount} 处 · 恢复自动`,
+				)
+			: null,
+		state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
+	].filter(Boolean);
+
+	// 列头：轮次 / 问题 / 具体轮次刻度；刻度与画布节点同 x（14 + q*16）
+	const axisHead = h(
+		"div",
+		{ class: "tree-axis-head" },
+		h(
+			"div",
+			{ class: "tree-axis-labels" },
+			h("span", { class: "tree-axis-range", text: "轮次" }),
+			h("span", { class: "tree-axis-name", text: "问题" }),
+		),
+		h(
+			"div",
+			{ class: "tree-axis-ruler" },
+			h("div", { class: "tree-axis-ruler-title", text: "具体轮次刻度" }),
+			rulerSvg,
+		),
+	);
+
 	const graph = h(
 		"div",
 		{ class: "tree-graph" },
-		h(
-			"div",
-			{ class: "tree-graph-head" },
-			h("h2", { text: "主题" }),
-			h("span", { class: "side-count", text: `${state.trees.length} 个主问题` }),
-			state.treesStale ? h("span", { class: "tree-stale", text: "提示词已更新，建议重新拆分" }) : null,
-			state.treesUncertainCount ? h("span", { class: "tree-uncertain-badge", text: `待确认 ${state.treesUncertainCount} 轮` }) : null,
-			state.treesActiveJob?.status === "paused"
-				? h("button", {
-						class: "tree-manual-btn",
-						type: "button",
-						text: `有暂停的拆分（${state.treesActiveJob.processed}/${state.treesActiveJob.total}）· 继续`,
-						onclick: () => openSplitPauseDialog(state.treesActiveJob),
-					})
-				: null,
-			state.treesStaleOverrides ? h("span", { class: "tree-stale", text: `${state.treesStaleOverrides} 条人工调整已失效` }) : null,
-			state.treesOverrideCount
-				? h(
-						"button",
-						{ class: "tree-manual-btn", type: "button", title: "清除本会话的全部人工调整", onclick: openTreeResetConfirm },
-						`手动调整 ${state.treesOverrideCount} 处 · 恢复自动`,
-					)
-				: null,
-			state.treeError ? h("span", { class: "tree-stale", text: state.treeError }) : null,
-			h("span", {
-				class: "muted tree-graph-hint",
-				text: "左侧泳道名=问题层级（缩进即子问题，点击收起/展开该问题）；悬停高亮；点有后续的节点收起/展开；末节点进入；右键调整",
-			}),
-		),
-		h("div", { class: "tree-graph-body" }, h("div", { class: "tree-ruler-row" }, rulerSvg), ...bands),
+		headNodes.length ? h("div", { class: "tree-graph-head" }, ...headNodes) : null,
+		h("div", { class: "tree-graph-body" }, axisHead, ...bands),
 	);
 	mainInner.replaceChildren(graph);
 
