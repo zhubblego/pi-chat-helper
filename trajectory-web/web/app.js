@@ -357,6 +357,11 @@ const ICONS = {
 		["path", { d: "M1.6 1.8v2.4h2.4" }],
 		["path", { d: "M6 3.6V6l1.8 1.2" }],
 	],
+	// 配置：齿轮（拆分菜单项）
+	settings: [
+		["path", { d: "M6 1.5l.5 1.05 1.15-.25.45 1.1 1.15.2-.15 1.15.95.65-.65.95.65.95-.95.65.15 1.15-1.15.2-.45 1.1-1.15-.25L6 10.5l-.5-1.05-1.15.25-.45-1.1-1.15-.2.15-1.15-.95-.65.65-.95-.65-.95.95-.65L2.8 3.6l1.15-.2.45-1.1 1.15.25z", fill: "none" }],
+		["circle", { cx: 6, cy: 6, r: 1.5, fill: "none" }],
+	],
 	// 排序：上下双向箭头（轮次从旧到新／从新到旧）
 	sort: [
 		["path", { d: "M3.4 10.2V1.8M1.7 3.5 3.4 1.8 5.1 3.5" }],
@@ -1469,6 +1474,20 @@ function renderSplitMenu() {
 			svgIcon("history", "menu-item-icon"),
 			h("span", { class: "menu-item-label", text: "状态" }),
 			statusHint ? h("span", { class: "split-menu-hint is-status", text: statusHint }) : null,
+		),
+	);
+	nodes.push(
+		h(
+			"button",
+			{
+				class: "menu-item",
+				type: "button",
+				role: "menuitem",
+				title: "打开设置：主题树、拆分模型、刻度间距等",
+				dataset: { splitAction: "config" },
+			},
+			svgIcon("settings", "menu-item-icon"),
+			h("span", { class: "menu-item-label", text: "配置" }),
 		),
 	);
 	el("split-menu").replaceChildren(...nodes);
@@ -5759,6 +5778,7 @@ el("split-menu").addEventListener("click", (e) => {
 	setSplitMenuOpen(false);
 	if (action === "run") void runSplitFromMenu();
 	else if (action === "status") void openSplitStatusPanel();
+	else if (action === "config") setAppSettingsOpen(true);
 });
 
 // 拆分菜单键盘导航：上下循环 / Escape 关闭回按钮
@@ -6454,8 +6474,7 @@ function setAppSettingsOpen(open) {
 	}
 }
 
-// 原设置按钮先保留但不再响应；配置入口迁到「配置」按钮
-el("config-btn").addEventListener("click", () => setAppSettingsOpen(el("settings-overlay").hidden));
+// 原设置按钮先保留但不再响应；配置入口放在拆分菜单里
 el("settings-close").addEventListener("click", () => setAppSettingsOpen(false));
 el("settings-overlay").addEventListener("pointerdown", (event) => {
 	if (event.target === el("settings-overlay")) setAppSettingsOpen(false);
