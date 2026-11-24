@@ -46,7 +46,7 @@ import {
 	taskShort,
 	toggleAllTools,
 } from "./lib.js";
-import { layoutProblemTree, issueScopeKeys, treeNodeClickAction, TREE_STEP, TREE_LANE_H } from "./tree-edges.js";
+import { layoutProblemTree, issueScopeKeys, treeNodeClickAction, TREE_LANE_H } from "./tree-edges.js";
 import { chatSessionRef, consoleStatusLabel, pruneContextIds, formatChars } from "./chat-lib.js";
 import { closeNoteDetail, mountKnowledge, refreshKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
@@ -3661,11 +3661,11 @@ function renderTopicOverview() {
 	}
 	let maxQ = 0;
 	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
-	// 刻度间距：设置里可固定（8–120px，0 = 自动）；自动时铺满主区宽度（与轨迹条目同宽）
+	// 刻度间距：设置里可固定（24–120px）；自动时铺满主区宽度，但最小 24px 避免挤在一起
 	const availableWidth = Math.max(320, (mainInner.clientWidth || 900) - 64 - state.treeLabelWidth - 8);
 	const fixedStep = Number(globalPrefs.treeTickStep) || 0;
-	const autoStep = Math.max(TREE_STEP, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
-	const step = fixedStep > 0 ? fixedStep : autoStep;
+	const autoStep = Math.max(24, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
+	const step = fixedStep > 0 ? Math.max(24, fixedStep) : autoStep;
 	const canvasWidth = 28 + (maxQ + 1) * step;
 
 	// 顶部轮次标尺（每 10 轮一个刻度）
@@ -6320,10 +6320,16 @@ function updateTreeSettingsUi() {
 	const thinkingInput = el("settings-tree-thinking");
 	if (thinkingInput) thinkingInput.checked = globalPrefs.treeSplitThinking !== "off";
 	const tickInput = el("settings-tree-tick-step");
+	const tickAuto = el("settings-tree-tick-auto");
 	const tickValue = Number(globalPrefs.treeTickStep) || 0;
-	if (tickInput) tickInput.value = String(tickValue);
+	const tickIsAuto = tickValue <= 0;
+	if (tickAuto) tickAuto.checked = tickIsAuto;
+	if (tickInput) {
+		tickInput.disabled = tickIsAuto;
+		if (!tickIsAuto) tickInput.value = String(Math.min(120, Math.max(24, tickValue)));
+	}
 	const tickLabel = el("settings-tree-tick-step-label");
-	if (tickLabel) tickLabel.textContent = tickValue > 0 ? `${tickValue}px` : "自动";
+	if (tickLabel) tickLabel.textContent = tickIsAuto ? "自动" : `${tickValue}px`;
 }
 
 function positionTreeModelMenu() {
@@ -6456,18 +6462,32 @@ el("settings-tree-thinking")?.addEventListener("change", (event) => {
 	setSync(checked ? "拆分时开启模型思考（low，会略增 token 与耗时）" : "拆分时不请求模型思考", "ok");
 });
 let treeTickTimer = 0;
+function scheduleTreeTickRender() {
+	if (treeTickTimer || !state.treeOverview) return;
+	treeTickTimer = setTimeout(() => {
+		treeTickTimer = 0;
+		if (state.treeOverview) renderMain();
+	}, 60);
+}
 el("settings-tree-tick-step")?.addEventListener("input", (event) => {
-	const value = Math.min(120, Math.max(0, Math.round(Number(event.target.value) || 0)));
+	if (el("settings-tree-tick-auto")?.checked) return;
+	const value = Math.min(120, Math.max(24, Math.round(Number(event.target.value) || 24)));
 	globalPrefs.treeTickStep = value;
 	queueGlobalPrefs({ treeTickStep: value });
 	const label = el("settings-tree-tick-step-label");
-	if (label) label.textContent = value > 0 ? `${value}px` : "自动";
-	if (!treeTickTimer && state.treeOverview) {
-		treeTickTimer = setTimeout(() => {
-			treeTickTimer = 0;
-			if (state.treeOverview) renderMain();
-		}, 60);
-	}
+	if (label) label.textContent = `${value}px`;
+	scheduleTreeTickRender();
+});
+el("settings-tree-tick-auto")?.addEventListener("change", (event) => {
+	const auto = event.target.checked === true;
+	const slider = el("settings-tree-tick-step");
+	const value = auto ? 0 : Math.min(120, Math.max(24, Math.round(Number(slider?.value) || 40)));
+	globalPrefs.treeTickStep = value;
+	queueGlobalPrefs({ treeTickStep: value });
+	if (slider) slider.disabled = auto;
+	const label = el("settings-tree-tick-step-label");
+	if (label) label.textContent = auto ? "自动" : `${value}px`;
+	scheduleTreeTickRender();
 });
 // 设置页滚动/窗口缩放时跟随按钮重定位（菜单用 fixed，避免被滚动容器裁剪）
 document.addEventListener(

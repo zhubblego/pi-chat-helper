@@ -95,10 +95,10 @@ export function normalizeGlobalPrefs(value) {
 	if (typeof value.treeSplitExtraContext === "boolean") out.treeSplitExtraContext = value.treeSplitExtraContext;
 	// 拆分时的模型思考级别：off / minimal / low / medium / high / max（默认 off）
 	if (THINKING_PREF_VALUES.includes(value.treeSplitThinking)) out.treeSplitThinking = value.treeSplitThinking;
-	// 问题树刻度间距：0 = 自动铺满主区，8–120 = 固定像素
+	// 问题树刻度间距：0 = 自动铺满主区，24–120 = 固定像素
 	if (Object.prototype.hasOwnProperty.call(value, "treeTickStep")) {
 		const step = Number(value.treeTickStep);
-		if (Number.isFinite(step)) out.treeTickStep = Math.min(120, Math.max(0, Math.round(step)));
+		if (Number.isFinite(step)) out.treeTickStep = step <= 0 ? 0 : Math.min(120, Math.max(24, Math.round(step)));
 	}
 	if (isPlainObject(value.translate)) out.translate = { ...value.translate };
 	if (typeof value.chatOpen === "boolean") out.chatOpen = value.chatOpen;

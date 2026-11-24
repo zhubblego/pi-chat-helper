@@ -103,12 +103,13 @@ const check = (label, cond, extra = "") => {
 		})(),
 	);
 	check(
-		"prefs：刻度间距规范化（0–120，非数字丢弃）",
+		"prefs：刻度间距规范化（0 或 24–120，非数字丢弃）",
 		(() => {
 			const high = prefs.normalizeGlobalPrefs({ treeTickStep: 300 });
 			const low = prefs.normalizeGlobalPrefs({ treeTickStep: -5 });
+			const mid = prefs.normalizeGlobalPrefs({ treeTickStep: 16 });
 			const bad = prefs.normalizeGlobalPrefs({ treeTickStep: "abc" });
-			return high.treeTickStep === 120 && low.treeTickStep === 0 && !("treeTickStep" in bad);
+			return high.treeTickStep === 120 && low.treeTickStep === 0 && mid.treeTickStep === 24 && !("treeTickStep" in bad);
 		})(),
 	);
 	prefs.clearLegacyGlobalPrefs(fakeStorage);
@@ -873,6 +874,7 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-crumb-chips") &&
 			appSource.includes("treeTickStep") &&
 			appSource.includes("settings-tree-tick-step") &&
+			appSource.includes("settings-tree-tick-auto") &&
 			styleSource.includes(".settings-range") &&
 			styleSource.includes(".tree-lane-row") &&
 			styleSource.includes(".tree-lane-row.is-selected") &&

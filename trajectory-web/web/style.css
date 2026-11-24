@@ -3493,6 +3493,27 @@ details summary {
 	text-align: right;
 }
 
+.settings-auto {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
+	color: var(--dsw-alias-label-secondary);
+	font: var(--dsw-font-xxs-12);
+	cursor: pointer;
+}
+
+.settings-auto input {
+	width: 14px;
+	height: 14px;
+	cursor: pointer;
+}
+
+.settings-range:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
 .settings-number {
 	width: 72px;
 	height: 28px;

@@ -335,7 +335,11 @@
 							<small>问题树每轮之间的横向距离；「自动」铺满主区，拖动滑块可固定间距（8–120px）</small>
 						</div>
 						<div class="settings-range-wrap">
-							<input id="settings-tree-tick-step" class="settings-range" type="range" min="0" max="120" step="8" value="0" aria-label="问题树刻度间距" />
+							<label class="settings-auto">
+								<input id="settings-tree-tick-auto" type="checkbox" aria-label="刻度间距自动" />
+								<span>自动</span>
+							</label>
+							<input id="settings-tree-tick-step" class="settings-range" type="range" min="24" max="120" step="8" value="40" aria-label="问题树刻度间距" />
 							<span id="settings-tree-tick-step-label" class="settings-range-value">自动</span>
 						</div>
 					</div>
