@@ -102,6 +102,15 @@ const check = (label, cond, extra = "") => {
 			return !("theme" in out) && !("chatOpen" in out) && !("chatWidth" in out) && !("nope" in out) && out.tools?.excluded?.join(",") === "a" && out.tools?.excludeAll === false;
 		})(),
 	);
+	check(
+		"prefs：刻度间距规范化（0–120，非数字丢弃）",
+		(() => {
+			const high = prefs.normalizeGlobalPrefs({ treeTickStep: 300 });
+			const low = prefs.normalizeGlobalPrefs({ treeTickStep: -5 });
+			const bad = prefs.normalizeGlobalPrefs({ treeTickStep: "abc" });
+			return high.treeTickStep === 120 && low.treeTickStep === 0 && !("treeTickStep" in bad);
+		})(),
+	);
 	prefs.clearLegacyGlobalPrefs(fakeStorage);
 	check("prefs：迁移成功后旧键清理", legacyMap.size === 0, JSON.stringify([...legacyMap.keys()]));
 
@@ -861,6 +870,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("function treeLaneLabels(") &&
 			appSource.includes("function renderTreeCrumbChips(") &&
 			appSource.includes("tree-crumb-chips") &&
+			styleSource.includes(".tree-crumb-chips") &&
+			appSource.includes("treeTickStep") &&
+			appSource.includes("settings-tree-tick-step") &&
+			styleSource.includes(".settings-range") &&
 			styleSource.includes(".tree-lane-row") &&
 			styleSource.includes(".tree-lane-row.is-selected") &&
 			styleSource.includes(".tree-lane-main") &&

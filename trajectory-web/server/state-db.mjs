@@ -34,6 +34,7 @@ export const GLOBAL_PREF_KEYS = Object.freeze([
 	"treeSplitBatchSize",
 	"treeSplitExtraContext",
 	"treeSplitThinking",
+	"treeTickStep",
 	"chatOpen",
 	"chatWidth",
 	"composerHeight",

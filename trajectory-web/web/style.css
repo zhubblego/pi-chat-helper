@@ -3441,6 +3441,58 @@ details summary {
 	flex: none;
 }
 
+.settings-range-wrap {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	flex: none;
+}
+
+.settings-range {
+	width: 160px;
+	height: 18px;
+	appearance: none;
+	background: transparent;
+	cursor: pointer;
+}
+
+.settings-range::-webkit-slider-runnable-track {
+	height: 4px;
+	border-radius: 999px;
+	background: var(--dsw-alias-border-l2);
+}
+
+.settings-range::-webkit-slider-thumb {
+	width: 12px;
+	height: 12px;
+	margin-top: -4px;
+	border: 0;
+	border-radius: 50%;
+	background: var(--dsw-alias-state-business-primary);
+	appearance: none;
+}
+
+.settings-range::-moz-range-track {
+	height: 4px;
+	border-radius: 999px;
+	background: var(--dsw-alias-border-l2);
+}
+
+.settings-range::-moz-range-thumb {
+	width: 12px;
+	height: 12px;
+	border: 0;
+	border-radius: 50%;
+	background: var(--dsw-alias-state-business-primary);
+}
+
+.settings-range-value {
+	min-width: 40px;
+	color: var(--dsw-alias-label-secondary);
+	font: var(--dsw-font-xxs-12);
+	text-align: right;
+}
+
 .settings-number {
 	width: 72px;
 	height: 28px;
@@ -3501,8 +3553,10 @@ details summary {
 	top: 0;
 	z-index: 2;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 10px;
+	column-gap: 10px;
+	row-gap: 6px;
 	padding: 6px 12px;
 	border-bottom: 1px solid var(--dsw-alias-border-l1);
 	background: var(--dsw-alias-bg-base);
@@ -3533,13 +3587,14 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	color: var(--dsw-static-deepseek-300);
 }
 
-/* 主题内轨迹视图：子问题 chips（就地切换分支） */
+/* 主题内轨迹视图：子问题 chips 单独一行（面包屑下方，就地切换分支） */
 .tree-crumb-chips {
 	display: flex;
+	flex-wrap: wrap;
+	flex-basis: 100%;
 	align-items: center;
 	gap: 6px;
-	margin-left: auto;
-	overflow: hidden;
+	margin-left: 0;
 }
 
 .tree-crumb-chip {

@@ -1172,7 +1172,14 @@ function updatePerspectiveButton() {
 	const crumb = el("tree-crumb");
 	if (!crumb) return;
 	crumb.hidden = !inTopics;
-	if (!inTopics) return;
+	if (!inTopics) {
+		const chips = el("tree-crumb-chips");
+		if (chips) {
+			chips.replaceChildren();
+			chips.hidden = true;
+		}
+		return;
+	}
 	const title = el("tree-crumb-title");
 	const branch = state.treeBranch;
 	title.textContent = tree
@@ -3654,9 +3661,11 @@ function renderTopicOverview() {
 	}
 	let maxQ = 0;
 	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
-	// 画布铺满主区宽度（与轨迹条目同宽）：按可用宽度反推每轮间距，至少 TREE_STEP
+	// 刻度间距：设置里可固定（8–120px，0 = 自动）；自动时铺满主区宽度（与轨迹条目同宽）
 	const availableWidth = Math.max(320, (mainInner.clientWidth || 900) - 64 - state.treeLabelWidth - 8);
-	const step = Math.max(TREE_STEP, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
+	const fixedStep = Number(globalPrefs.treeTickStep) || 0;
+	const autoStep = Math.max(TREE_STEP, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
+	const step = fixedStep > 0 ? fixedStep : autoStep;
 	const canvasWidth = 28 + (maxQ + 1) * step;
 
 	// 顶部轮次标尺（每 10 轮一个刻度）
@@ -6310,6 +6319,11 @@ function updateTreeSettingsUi() {
 	if (extraInput) extraInput.checked = globalPrefs.treeSplitExtraContext === true;
 	const thinkingInput = el("settings-tree-thinking");
 	if (thinkingInput) thinkingInput.checked = globalPrefs.treeSplitThinking !== "off";
+	const tickInput = el("settings-tree-tick-step");
+	const tickValue = Number(globalPrefs.treeTickStep) || 0;
+	if (tickInput) tickInput.value = String(tickValue);
+	const tickLabel = el("settings-tree-tick-step-label");
+	if (tickLabel) tickLabel.textContent = tickValue > 0 ? `${tickValue}px` : "自动";
 }
 
 function positionTreeModelMenu() {
@@ -6440,6 +6454,20 @@ el("settings-tree-thinking")?.addEventListener("change", (event) => {
 	globalPrefs.treeSplitThinking = level;
 	queueGlobalPrefs({ treeSplitThinking: level });
 	setSync(checked ? "拆分时开启模型思考（low，会略增 token 与耗时）" : "拆分时不请求模型思考", "ok");
+});
+let treeTickTimer = 0;
+el("settings-tree-tick-step")?.addEventListener("input", (event) => {
+	const value = Math.min(120, Math.max(0, Math.round(Number(event.target.value) || 0)));
+	globalPrefs.treeTickStep = value;
+	queueGlobalPrefs({ treeTickStep: value });
+	const label = el("settings-tree-tick-step-label");
+	if (label) label.textContent = value > 0 ? `${value}px` : "自动";
+	if (!treeTickTimer && state.treeOverview) {
+		treeTickTimer = setTimeout(() => {
+			treeTickTimer = 0;
+			if (state.treeOverview) renderMain();
+		}, 60);
+	}
 });
 // 设置页滚动/窗口缩放时跟随按钮重定位（菜单用 fixed，避免被滚动容器裁剪）
 document.addEventListener(
