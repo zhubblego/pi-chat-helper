@@ -3591,24 +3591,7 @@ details summary {
 	font: var(--dsw-font-xxs-12);
 }
 
-/* 树视图：主题名加底色（主题色浅底），和总览区分开 */
-.tree-crumb-title.is-tree {
-	max-width: min(720px, 76vw);
-	padding: 2px 10px;
-	border: 1px solid var(--dsw-static-deepseek-200);
-	border-radius: var(--dsw-radius-xs);
-	background: var(--dsw-static-deepseek-50);
-	color: var(--dsw-alias-state-business-primary);
-	font: var(--dsw-font-xxs-strong-12);
-}
-
-body[data-ds-dark-theme] .tree-crumb-title.is-tree {
-	border-color: var(--dsw-static-deepseek-800);
-	background: var(--dsw-static-deepseek-900);
-	color: var(--dsw-static-deepseek-300);
-}
-
-/* 主题内轨迹视图：子问题 chips 单独一行（面包屑下方，就地切换分支） */
+/* 主题内轨迹视图：chips 即面包屑（根问题标题 + 当前分支路径） */
 .tree-crumb-chips {
 	display: flex;
 	flex-wrap: wrap;

@@ -804,8 +804,12 @@ const check = (label, cond, extra = "") => {
 			indexSource.includes('id="tree-crumb"') &&
 			indexSource.includes('id="tree-crumb-title"') &&
 			!indexSource.includes('id="tree-back"') &&
-			appSource.includes("主题：${tree.title}") &&
-			styleSource.includes(".tree-crumb-title.is-tree") &&
+			appSource.includes("title.hidden = Boolean(tree)") &&
+			!appSource.includes("`主题：${tree.title}`") &&
+			styleSource.includes(".tree-crumb-chip") &&
+			!styleSource.includes(".tree-crumb-title.is-tree") &&
+			appSource.includes("isRoot ? enterTree(tree.id, null, null)") &&
+			appSource.includes("text: issue.title") &&
 			indexSource.includes('<span id="perspective-label">视图</span>') &&
 			appSource.includes("async function startSplit()") &&
 			appSource.includes("async function cancelSplit(") &&

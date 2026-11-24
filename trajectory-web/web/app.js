@@ -1183,15 +1183,10 @@ function updatePerspectiveButton() {
 	}
 	const title = el("tree-crumb-title");
 	const branch = state.treeBranch;
-	title.textContent = tree
-		? branch
-			? `主题：${tree.title} · ${branch.issueTitle || `第 ${Number(branch.qIndex) + 1} 轮`}`
-			: `主题：${tree.title}`
-		: state.treeArchive
-			? "已移出"
-			: "主题";
-	// 树视图给主题名加底色，突出「当前在某棵树里」
-	title.classList.toggle("is-tree", Boolean(tree));
+	// 树视图由 chips 充当面包屑（根问题标题即当前主题），不再单独显示「主题：…」
+	title.hidden = Boolean(tree);
+	if (tree) title.textContent = "";
+	else title.textContent = state.treeArchive ? "已移出" : "主题";
 	const chips = el("tree-crumb-chips");
 	if (chips) {
 		if (tree) renderTreeCrumbChips(chips, tree, branch);
@@ -1202,12 +1197,19 @@ function updatePerspectiveButton() {
 	}
 }
 
-/** 主题内轨迹视图的子问题 chips：就地切换分支，不退回主题总览。 */
+/** 主题内轨迹视图的面包屑 chips：根问题标题 + 当前分支路径，就地切换分支。 */
 function renderTreeCrumbChips(container, tree, branch) {
 	const layout = layoutProblemTree(tree);
 	const activeIssue = branch?.issueId ?? null;
+	const byId = new Map(layout.issues.map((issue) => [issue.id, issue]));
+	const root = byId.get(tree.id) ?? layout.issues[0];
+	if (!root) {
+		container.replaceChildren();
+		container.hidden = true;
+		return;
+	}
 	const chip = (issue) => {
-		const isRoot = issue.id === tree.id;
+		const isRoot = issue === root;
 		const active = isRoot ? !activeIssue : activeIssue === issue.id;
 		const color = layout.colorOfIssue.get(issue.id) ?? "";
 		return h(
@@ -1215,22 +1217,31 @@ function renderTreeCrumbChips(container, tree, branch) {
 			{
 				class: `tree-crumb-chip${active ? " is-active" : ""}`,
 				type: "button",
-				title: issue.goal || issue.title,
-				onclick: () => enterTree(tree.id, Number(issue.firstQ) || 0, isRoot ? null : issue.id),
+				title: isRoot ? "整棵树（不跳转轮次）" : issue.goal || issue.title,
+				onclick: () => (isRoot ? enterTree(tree.id, null, null) : enterTree(tree.id, Number(issue.firstQ) || 0, issue.id)),
 			},
 			h("span", { class: "tree-crumb-chip-dot", style: color ? `background:${color}` : "" }),
-			h("span", { class: "tree-crumb-chip-name", text: isRoot ? `${issue.id} 全部` : `${issue.id} ${issue.title}` }),
+			h("span", { class: "tree-crumb-chip-name", text: issue.title }),
 		);
 	};
-	const nodes = [];
-	const root = layout.issues.find((issue) => issue.id === tree.id) ?? layout.issues[0];
-	if (root) nodes.push(chip(root));
-	for (const issue of layout.issues) {
-		if (issue.id === tree.id || !issue.parentId) continue;
-		nodes.push(chip(issue));
+	const nodes = [chip(root)];
+	if (activeIssue) {
+		// 只看当前分支的路径：根 + 各级祖先 + 当前问题，隐藏兄弟分支
+		const path = [];
+		let cursor = byId.get(activeIssue);
+		while (cursor && cursor.id !== root.id) {
+			path.unshift(cursor);
+			cursor = byId.get(cursor.parentId);
+		}
+		for (const issue of path) nodes.push(chip(issue));
+	} else {
+		for (const issue of layout.issues) {
+			if (issue.id === root.id || !issue.parentId) continue;
+			nodes.push(chip(issue));
+		}
 	}
 	container.replaceChildren(...nodes);
-	container.hidden = nodes.length <= 1;
+	container.hidden = false;
 }
 
 // ---------------------------------------------------------------- 问题树（主题视图：拆分 + 视图）
@@ -1327,6 +1338,14 @@ function openTreeArchive() {
 	});
 }
 
+/** 设置主区滚动位置；instant 绕过 #main 的 smooth（否则无动画时滚动会被忽略）。 */
+function setMainScrollTop(top, instant = false) {
+	const prev = main.style.scrollBehavior;
+	if (instant) main.style.scrollBehavior = "auto";
+	main.scrollTop = Math.max(0, Math.round(top));
+	if (instant) main.style.scrollBehavior = prev;
+}
+
 function enterTree(treeId, round = null, branchIssueId = null) {
 	state.treeOverview = false;
 	state.treeArchive = false;
@@ -1351,16 +1370,19 @@ function enterTree(treeId, round = null, branchIssueId = null) {
 	}
 	updatePerspectiveButton();
 	renderMain();
-	main.scrollTop = 0;
-	// 从图上的节点进来：定位到那一轮并闪一下
+	setMainScrollTop(0, true);
+	// 从图上的节点进来：定位到那一轮并闪一下（setTimeout 兼容后台标签页）
 	if (Number.isFinite(round)) {
-		requestAnimationFrame(() => {
+		setTimeout(() => {
 			const row = document.getElementById(`q-${round}`);
 			if (!row) return;
-			row.scrollIntoView({ block: "center" });
+			const rowRect = row.getBoundingClientRect();
+			const mainRect = main.getBoundingClientRect();
+			const target = main.scrollTop + rowRect.top - mainRect.top - (main.clientHeight - rowRect.height) / 2;
+			setMainScrollTop(target, true);
 			row.classList.add("is-flash");
 			setTimeout(() => row.classList.remove("is-flash"), 1400);
-		});
+		}, 0);
 	}
 }
 
