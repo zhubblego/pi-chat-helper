@@ -3660,10 +3660,11 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 /* 主题总览：整页树图（每条泳道一棵树，横向按轮次对齐） */
 .tree-graph {
 	position: relative;
-	padding: 20px clamp(16px, 3vw, 32px) 40px;
+	padding: 0 clamp(16px, 3vw, 32px) 40px;
 }
 
 .tree-graph-head {
+	padding-top: 8px;
 	display: flex;
 	align-items: baseline;
 	gap: 10px;
@@ -3680,6 +3681,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	display: block;
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
+	font-size: 12px;
 }
 
 /* 问题树列与画布之间的拖动分隔条 */
@@ -3715,7 +3717,11 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	gap: 0;
 	width: max-content;
 	min-width: 100%;
-	padding: 0 0 2px;
+	padding: 8px 0 4px;
+	position: sticky;
+	top: 0;
+	z-index: 3;
+	background: var(--dsw-alias-bg-base);
 }
 
 .tree-axis-labels {
@@ -3775,6 +3781,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	cursor: pointer;
 	text-align: start;
 	font: var(--dsw-font-s-14);
+	font-size: 15px;
 }
 
 .tree-lane-row:hover {
@@ -4427,7 +4434,7 @@ body[data-ds-dark-theme] .tree-uncertain-badge {
 /* −/+ 折叠标记：画在节点内部（有子节点的节点才有） */
 .tree-toggle {
 	fill: var(--dsw-alias-bg-base);
-	font-size: 11px;
+	font-size: 12px;
 	font-weight: 700;
 	text-anchor: middle;
 	pointer-events: none;
@@ -4445,6 +4452,7 @@ body[data-ds-dark-theme] .tree-uncertain-badge {
 	box-shadow: var(--dsw-elevation-prominent);
 	color: var(--dsw-alias-label-primary);
 	font: var(--dsw-font-xxxs-11);
+	font-size: 12px;
 	line-height: 1.5;
 	pointer-events: none;
 }

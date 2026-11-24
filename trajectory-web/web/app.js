@@ -1171,7 +1171,8 @@ function updatePerspectiveButton() {
 				: `切换视图（当前：${opt.label}）：${opt.title}`;
 	const crumb = el("tree-crumb");
 	if (!crumb) return;
-	crumb.hidden = !inTopics;
+	// 总览把「问题树 + 刻车」提到顶部，替掉「主题」面包屑行（刻度跨多棵树共用）
+	crumb.hidden = !inTopics || state.treeOverview;
 	if (!inTopics) {
 		const chips = el("tree-crumb-chips");
 		if (chips) {
