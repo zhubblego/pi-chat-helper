@@ -7,6 +7,16 @@
 
 export const TREE_STEP = 16; // 每轮横向像素（可被 layoutProblemTree 的 step 覆盖）
 export const TREE_LANE_H = 26; // 每层垂直间距
+
+/**
+ * 主题总览的每轮间距：
+ *   - 固定模式：至少 24px（设置里滑块的最小值）；
+ *   - 自动模式：按可用宽度收缩到刚好铺满，保证画布不超宽（不出现横向滚动条）。
+ */
+export function treeTickStep(availableWidth, maxQ, fixedStep = 0) {
+	if (Number(fixedStep) > 0) return Math.max(24, Math.round(Number(fixedStep)));
+	return Math.max(1, Math.floor((Math.max(0, Number(availableWidth) || 0) - 28) / Math.max(1, Number(maxQ) + 1)));
+}
 export const BRANCH_COLORS = ["#2f7ae5", "#e08a00", "#8b5cf6", "#0ea5a4", "#d946ef", "#dc2626", "#65a30d", "#0891b2"];
 
 /**

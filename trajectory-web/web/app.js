@@ -46,7 +46,7 @@ import {
 	taskShort,
 	toggleAllTools,
 } from "./lib.js";
-import { layoutProblemTree, issueScopeKeys, treeNodeClickAction, TREE_LANE_H } from "./tree-edges.js";
+import { layoutProblemTree, issueScopeKeys, treeNodeClickAction, TREE_LANE_H, treeTickStep } from "./tree-edges.js";
 import { chatSessionRef, consoleStatusLabel, pruneContextIds, formatChars } from "./chat-lib.js";
 import { closeNoteDetail, mountKnowledge, refreshKnowledge } from "./knowledge.js";
 import { initChatPanel } from "./chat.js";
@@ -3662,11 +3662,10 @@ function renderTopicOverview() {
 	}
 	let maxQ = 0;
 	for (const tree of state.trees) for (const round of tree.rounds ?? []) maxQ = Math.max(maxQ, round.qIndex);
-	// 刻度间距：设置里可固定（24–120px）；自动时铺满主区宽度，但最小 24px 避免挤在一起
-	const availableWidth = Math.max(320, (mainInner.clientWidth || 900) - 64 - state.treeLabelWidth - 8);
+	// 刻度间距：固定模式至少 24px；自动模式按可用宽度收缩，保证不超宽（无横向滚动条）
+	const availableWidth = Math.max(0, (mainInner.clientWidth || 900) - 64 - state.treeLabelWidth - 8);
 	const fixedStep = Number(globalPrefs.treeTickStep) || 0;
-	const autoStep = Math.max(24, Math.floor((availableWidth - 28) / Math.max(1, maxQ + 1)));
-	const step = fixedStep > 0 ? Math.max(24, fixedStep) : autoStep;
+	const step = treeTickStep(availableWidth, maxQ, fixedStep);
 	const canvasWidth = 28 + (maxQ + 1) * step;
 
 	// 顶部轮次标尺（每 10 轮一个刻度）

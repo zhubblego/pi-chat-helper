@@ -16,7 +16,7 @@ function check(name, ok, detail = "") {
 }
 
 (async () => {
-	const { classifyTreeEdge, treeNodeClickAction, layoutProblemTree, issueScopeKeys } = await import("../trajectory-web/web/tree-edges.js");
+	const { classifyTreeEdge, treeNodeClickAction, layoutProblemTree, issueScopeKeys, treeTickStep } = await import("../trajectory-web/web/tree-edges.js");
 
 	// 基础边分类与点击语义
 	check("同层相邻 → trunk", classifyTreeEdge({ y1: 12, y2: 12, parentIndex: 2, nodeIndex: 3 }) === "trunk");
@@ -84,6 +84,13 @@ function check(name, ok, detail = "") {
 		wideQ0?.x === 14 && wideQ1?.x === 54 && wide.maxQ === 8 && wide.width === 28 + 9 * 40,
 		JSON.stringify({ x0: wideQ0?.x, x1: wideQ1?.x, maxQ: wide.maxQ, width: wide.width }),
 	);
+
+	// 刻度间距：固定模式至少 24px；自动模式收缩到不超宽
+	check("自动刻度：11 轮按可用宽度铺满", treeTickStep(1948, 10) === 174, String(treeTickStep(1948, 10)));
+	check("自动刻度：200 轮也不超宽", 28 + 200 * treeTickStep(1000, 199) <= 1000, String(treeTickStep(1000, 199)));
+	check("自动刻度：50 轮仍不超宽", 28 + 50 * treeTickStep(1000, 49) <= 1000, String(treeTickStep(1000, 49)));
+	check("固定刻度：最低 24px", treeTickStep(5000, 10, 8) === 24, String(treeTickStep(5000, 10, 8)));
+	check("固定刻度：按设置值使用", treeTickStep(5000, 10, 72) === 72, String(treeTickStep(5000, 10, 72)));
 
 	if (failed) {
 		console.error(`\n失败 ${failed} / 通过 ${passed}`);
