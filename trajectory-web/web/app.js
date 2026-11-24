@@ -6454,7 +6454,8 @@ function setAppSettingsOpen(open) {
 	}
 }
 
-el("settings-btn").addEventListener("click", () => setAppSettingsOpen(el("settings-overlay").hidden));
+// 原设置按钮先保留但不再响应；配置入口迁到「配置」按钮
+el("config-btn").addEventListener("click", () => setAppSettingsOpen(el("settings-overlay").hidden));
 el("settings-close").addEventListener("click", () => setAppSettingsOpen(false));
 el("settings-overlay").addEventListener("pointerdown", (event) => {
 	if (event.target === el("settings-overlay")) setAppSettingsOpen(false);

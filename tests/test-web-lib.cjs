@@ -987,6 +987,9 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("queueGlobalPrefs({ roundOrder: value })") &&
 			prefsSource.includes('"treeSplitModel"') &&
 			indexSource.includes('id="settings-btn"') &&
+			indexSource.includes('id="config-btn"') &&
+			appSource.includes('el("config-btn").addEventListener("click"') &&
+			!appSource.includes('el("settings-btn").addEventListener("click"') &&
 			indexSource.includes('id="settings-tree-model"') &&
 			appSource.includes("function setAppSettingsOpen") &&
 			appSource.includes("/api/models"),

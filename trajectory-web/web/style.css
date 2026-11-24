@@ -4082,7 +4082,9 @@ body[data-ds-dark-theme] .tree-uncertain-badge {
 /* ---------------------------------------------------------------- 拆分菜单与状态面板 */
 
 #split-menu {
-	min-width: 196px;
+	min-width: 0;
+	width: max-content;
+	max-width: min(280px, 86vw);
 }
 
 .split-menu-dot {
