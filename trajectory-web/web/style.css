@@ -3764,7 +3764,6 @@ details summary {
 	cursor: pointer;
 	text-align: start;
 	font: var(--dsw-font-s-14);
-	font-size: 15px;
 }
 
 .tree-lane-row:hover {
@@ -3814,7 +3813,6 @@ details summary {
 .tree-lane-name.is-root {
 	color: var(--dsw-alias-label-primary);
 	font: var(--dsw-font-s-14);
-	font-size: 15px;
 	font-weight: 600;
 }
 
