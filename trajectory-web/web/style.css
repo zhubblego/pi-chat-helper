@@ -3679,14 +3679,14 @@ details summary {
 }
 
 .tree-ruler-line {
-	stroke: var(--dsw-alias-border-l2);
-	stroke-width: 1;
-	stroke-dasharray: 2 5;
-	opacity: 0.6;
+	stroke: var(--dsw-alias-label-tertiary);
+	stroke-width: 1.25;
+	stroke-dasharray: 3 4;
+	opacity: 0.5;
 }
 
 .tree-ruler-dot {
-	fill: var(--dsw-alias-border-l2);
+	fill: var(--dsw-alias-label-tertiary);
 }
 
 .tree-ruler-dot.is-last {
