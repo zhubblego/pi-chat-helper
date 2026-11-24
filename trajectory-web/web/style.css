@@ -3620,7 +3620,7 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 	align-items: center;
 	flex: none;
 	width: 240px;
-	padding: 15px 6px 0;
+	padding: 2px 6px 0;
 	border-right: 1px solid var(--dsw-alias-border-l1);
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
@@ -3633,12 +3633,6 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 .tree-axis-ruler {
 	flex: none;
 	padding-left: 8px;
-}
-
-.tree-axis-ruler-title {
-	margin: 0 0 2px;
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
 }
 
 .tree-band {
@@ -3686,6 +3680,11 @@ body[data-ds-dark-theme] .tree-crumb-title.is-tree {
 
 .tree-lane-row.is-collapsed {
 	color: var(--dsw-alias-label-tertiary);
+}
+
+.tree-lane-row.is-selected {
+	background: rgba(47, 122, 229, 0.08);
+	color: var(--dsw-alias-label-primary);
 }
 
 .tree-lane-main {

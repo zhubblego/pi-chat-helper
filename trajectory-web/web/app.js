@@ -88,6 +88,7 @@ const state = {
 	treeArchive: false,
 	treeCollapsed: new Set(),
 	treeIssueCollapsed: new Set(),
+	treeFocusIssue: null,
 	treeBranch: null,
 	trees: [],
 	treesAt: 0,
@@ -3091,14 +3092,50 @@ function collapsedIssuesFor(tree) {
 	);
 }
 
-/** 泳道左侧名称列：第一列轮次范围，第二列问题名（按 depth 缩进）；悬停高亮，点击收起/展开该问题。 */
+/** 同步左侧泳道行的选中态（点击节点/分组后高亮对应行）。 */
+function syncTreeSelection(tree, canvas) {
+	const selected = state.treeFocusIssue?.treeId === tree.id ? state.treeFocusIssue.issueId : null;
+	const body = canvas.closest(".tree-band-body");
+	for (const row of body?.querySelectorAll(".tree-lane-row") ?? []) {
+		row.classList.toggle("is-selected", row.dataset.issue === selected);
+	}
+}
+
+/** 泳道左侧问题树：问题名（按 depth 缩进）；点击收起/展开该问题（子问题行一并隐藏），选中时高亮。 */
 function treeLaneLabels(tree, layout, canvas) {
 	const labels = h("div", { class: "tree-lane-labels", style: `height:${layout.height}px` });
+	const parentOf = new Map(layout.issues.map((issue) => [issue.id, issue.parentId ?? null]));
+	const firstNodeOfIssue = new Map();
+	for (const node of layout.nodes) {
+		if (!firstNodeOfIssue.has(node.issueId)) firstNodeOfIssue.set(node.issueId, node.key);
+	}
+	const groupByKey = new Map([...canvas.querySelectorAll(".tree-node-group")].map((group) => [group.dataset.key, group]));
+	const collapsedIssues = () => {
+		const set = collapsedIssuesFor(tree);
+		for (const [issueId, key] of firstNodeOfIssue) {
+			if (state.treeCollapsed.has(`${tree.id}:${key}`)) set.add(issueId);
+		}
+		return set;
+	};
+	const hasCollapsedAncestor = (issueId, collapsed) => {
+		let parent = parentOf.get(issueId) ?? null;
+		while (parent) {
+			if (collapsed.has(parent)) return true;
+			parent = parentOf.get(parent) ?? null;
+		}
+		return false;
+	};
 	const syncRows = () => {
-		const collapsed = collapsedIssuesFor(tree);
+		const collapsed = collapsedIssues();
+		const selected = state.treeFocusIssue?.treeId === tree.id ? state.treeFocusIssue.issueId : null;
 		for (const row of labels.querySelectorAll(".tree-lane-row")) {
-			const folded = collapsed.has(row.dataset.issue);
+			const issueId = row.dataset.issue;
+			const folded = collapsed.has(issueId);
+			const firstKey = firstNodeOfIssue.get(issueId);
+			const firstHidden = firstKey ? groupByKey.get(firstKey)?.classList.contains("is-collapsed-hidden") : false;
 			row.classList.toggle("is-collapsed", folded);
+			row.classList.toggle("is-selected", issueId === selected);
+			row.hidden = Boolean(firstHidden) || hasCollapsedAncestor(issueId, collapsed);
 			row.setAttribute("aria-expanded", String(!folded));
 			const caret = row.querySelector(".tree-lane-caret");
 			if (caret) caret.textContent = folded ? "▸" : "▾";
@@ -3121,19 +3158,34 @@ function treeLaneLabels(tree, layout, canvas) {
 				dataset: { issue: issue.id },
 				"aria-expanded": "true",
 			},
-			h("span", { class: "tree-lane-main", style: `padding-left:${depth * 14}px` },
+			h(
+				"span",
+				{ class: "tree-lane-main", style: `padding-left:${depth * 14}px` },
 				h("span", { class: "tree-lane-caret", text: "▾", "aria-hidden": "true" }),
 				h("span", { class: "tree-lane-dot", style: color ? `background:${color}` : "" }),
 				h("span", { class: `tree-lane-name${isRoot ? " is-root" : ""}`, text: `${isRoot ? "" : `${issue.id} `}${issue.title}` }),
 			),
 		);
-		row.addEventListener("mouseenter", () => focusTreeBranch(canvas, issue.id));
-		row.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
 		row.addEventListener("click", (event) => {
 			event.stopPropagation();
-			const key = `${tree.id}:${issue.id}`;
-			if (state.treeIssueCollapsed.has(key)) state.treeIssueCollapsed.delete(key);
-			else state.treeIssueCollapsed.add(key);
+			state.treeFocusIssue = { treeId: tree.id, issueId: issue.id };
+			focusTreeBranch(canvas, isRoot ? "" : issue.id);
+			syncTreeSelection(tree, canvas);
+			const issueKey = `${tree.id}:${issue.id}`;
+			const firstKey = firstNodeOfIssue.get(issue.id);
+			const firstNode = firstKey ? groupByKey.get(firstKey) : null;
+			const childIssues = layout.issues.some((item) => item.parentId === issue.id);
+			if (!firstKey && !childIssues) return;
+			if (firstKey && Number(firstNode?.dataset.children) > 0) {
+				state.treeIssueCollapsed.delete(issueKey);
+				const composite = `${tree.id}:${firstKey}`;
+				if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
+				else state.treeCollapsed.add(composite);
+			} else {
+				if (firstKey) state.treeCollapsed.delete(`${tree.id}:${firstKey}`);
+				if (state.treeIssueCollapsed.has(issueKey)) state.treeIssueCollapsed.delete(issueKey);
+				else state.treeIssueCollapsed.add(issueKey);
+			}
 			applyTreeCollapse(canvas, collapsedNodesFor(tree), collapsedIssuesFor(tree));
 			syncRows();
 		});
@@ -3146,17 +3198,36 @@ function treeLaneLabels(tree, layout, canvas) {
 		labels.append(row);
 	}
 	syncRows();
+	canvas._syncLaneRows = syncRows;
 	return labels;
 }
 
-/** 折叠：脑图式收起该节点的所有下游节点与子问题（沿 visual parent 链）；另支持按问题整组收起。 */
+/** 折叠：脑图式收起该节点的所有下游节点与子问题（沿 visual parent 链）；按问题收起时保留该问题的首节点。 */
 function applyTreeCollapse(canvas, collapsed, collapsedIssues = new Set()) {
 	const groups = [...canvas.querySelectorAll(".tree-node-group")];
 	const byKey = new Map(groups.map((group) => [group.dataset.key, group]));
 	const layout = canvas._layout;
 	const hiddenIssues = new Set();
+	const keptKeys = new Set();
 	if (layout && collapsedIssues.size) {
+		const parentOf = new Map(layout.issues.map((issue) => [issue.id, issue.parentId ?? null]));
+		const hasCollapsedAncestor = (issueId) => {
+			let parent = parentOf.get(issueId) ?? null;
+			while (parent) {
+				if (collapsedIssues.has(parent)) return true;
+				parent = parentOf.get(parent) ?? null;
+			}
+			return false;
+		};
+		const firstNodeOfIssue = new Map();
+		for (const node of layout.nodes) {
+			if (!firstNodeOfIssue.has(node.issueId)) firstNodeOfIssue.set(node.issueId, node.key);
+		}
 		for (const issueId of collapsedIssues) {
+			if (!hasCollapsedAncestor(issueId)) {
+				const keep = firstNodeOfIssue.get(issueId);
+				if (keep) keptKeys.add(keep);
+			}
 			for (const id of layout.descendantsOfIssue?.get(issueId) ?? [issueId]) hiddenIssues.add(id);
 		}
 	}
@@ -3170,7 +3241,7 @@ function applyTreeCollapse(canvas, collapsed, collapsedIssues = new Set()) {
 		return false;
 	};
 	for (const group of groups) {
-		const hide = hiddenIssues.has(group.dataset.issue) || isHidden(group.dataset.key);
+		const hide = (hiddenIssues.has(group.dataset.issue) && !keptKeys.has(group.dataset.key)) || isHidden(group.dataset.key);
 		if (hide) hidden.add(group.dataset.key);
 		group.classList.toggle("is-collapsed-hidden", hide);
 		const toggle = group.querySelector(".tree-toggle");
@@ -3180,7 +3251,7 @@ function applyTreeCollapse(canvas, collapsed, collapsedIssues = new Set()) {
 		const hide =
 			hidden.has(edge.dataset.to) ||
 			(edge.dataset.from && hidden.has(edge.dataset.from)) ||
-			hiddenIssues.has(edge.dataset.issue);
+			(hiddenIssues.has(edge.dataset.issue) && !keptKeys.has(edge.dataset.to));
 		edge.classList.toggle("is-collapsed-hidden", hide);
 	}
 }
@@ -3607,16 +3678,15 @@ function renderTopicOverview() {
 			(() => {
 				const canvas = treeCanvas(tree, layout);
 				applyTreeCollapse(canvas, collapsedNodesFor(tree), collapsedIssuesFor(tree));
-				canvas.addEventListener("mouseover", (event) => {
-					const group = event.target instanceof Element ? event.target.closest(".tree-node-group") : null;
-					if (group) focusTreeBranch(canvas, group.dataset.issue || "");
-				});
-				canvas.addEventListener("mouseleave", () => focusTreeBranch(canvas, ""));
 				canvas.addEventListener("click", (event) => {
 					const target = event.target instanceof Element ? event.target : null;
 					const group = target ? target.closest(".tree-node-group") : null;
 					if (!group) return;
 					event.stopPropagation();
+					const issueId = group.dataset.issue;
+					state.treeFocusIssue = { treeId: tree.id, issueId };
+					focusTreeBranch(canvas, issueId === tree.id ? "" : issueId);
+					syncTreeSelection(tree, canvas);
 					const key = group.dataset.key;
 					const action = treeNodeClickAction({
 						children: group.dataset.children,
@@ -3629,11 +3699,15 @@ function renderTopicOverview() {
 						if (state.treeCollapsed.has(composite)) state.treeCollapsed.delete(composite);
 						else state.treeCollapsed.add(composite);
 						applyTreeCollapse(canvas, collapsedNodesFor(tree), collapsedIssuesFor(tree));
+						canvas._syncLaneRows?.();
 						return;
 					}
-					const branchIssueId = action === "enter-branch" ? group.dataset.issue : null;
+					const branchIssueId = action === "enter-branch" ? issueId : null;
 					enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId);
 				});
+				if (state.treeFocusIssue?.treeId === tree.id) {
+					focusTreeBranch(canvas, state.treeFocusIssue.issueId === tree.id ? "" : state.treeFocusIssue.issueId);
+				}
 				return h(
 					"div",
 					{ class: "tree-band-body" },
@@ -3678,7 +3752,6 @@ function renderTopicOverview() {
 		h(
 			"div",
 			{ class: "tree-axis-ruler" },
-			h("div", { class: "tree-axis-ruler-title", text: "具体轮次刻度" }),
 			rulerSvg,
 		),
 	);
@@ -3720,7 +3793,10 @@ function renderTopicOverview() {
 	});
 	graph.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
-		if (target?.closest(".tree-node-group")) return;
+		if (target?.closest(".tree-node-group") || target?.closest(".tree-lane-row")) return;
+		state.treeFocusIssue = null;
+		for (const canvas of graph.querySelectorAll(".tree-canvas")) focusTreeBranch(canvas, "");
+		for (const row of graph.querySelectorAll(".tree-lane-row")) row.classList.remove("is-selected");
 	});
 	graph.addEventListener("contextmenu", (event) => {
 		tip.hidden = true; // 右键菜单出现时立刻收起悬停提示，避免两层浮层叠着
@@ -5971,6 +6047,7 @@ function selectSession(id, from = null) {
 	state.treeKeys = null;
 	state.treeBranch = null;
 	state.treeIssueCollapsed = new Set();
+	state.treeFocusIssue = null;
 	state.treeOverview = false;
 	state.treeArchive = false;
 	closeSplitStatusDialog();

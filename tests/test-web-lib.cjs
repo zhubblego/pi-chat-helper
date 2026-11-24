@@ -847,13 +847,16 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".tree-edge.is-link") &&
 			styleSource.includes(".tree-band") &&
 			appSource.includes("tree-axis-head") &&
-			appSource.includes("具体轮次刻度") &&
+			appSource.includes("rulerSvg") &&
+			appSource.includes("treeFocusIssue") &&
+			appSource.includes("syncTreeSelection") &&
 			styleSource.includes(".tree-axis-head") &&
 			styleSource.includes(".tree-axis-ruler") &&
 			appSource.includes("function treeLaneLabels(") &&
 			appSource.includes("function renderTreeCrumbChips(") &&
 			appSource.includes("tree-crumb-chips") &&
 			styleSource.includes(".tree-lane-row") &&
+			styleSource.includes(".tree-lane-row.is-selected") &&
 			styleSource.includes(".tree-lane-main") &&
 			!styleSource.includes(".tree-lane-range") &&
 			!styleSource.includes(".tree-axis-range") &&
@@ -862,7 +865,7 @@ const check = (label, cond, extra = "") => {
 			styleSource.includes(".q-head.is-tree .q-no") &&
 			styleSource.includes(".tree-tip") &&
 			appSource.includes("enterTree(group.dataset.tree, Number(group.dataset.round), branchIssueId)") &&
-			appSource.includes('action === "enter-branch" ? group.dataset.issue : null') &&
+			appSource.includes('action === "enter-branch" ? issueId : null') &&
 			appSource.includes("layoutProblemTree(tree)") &&
 			appSource.includes("treeNodeClickAction({") &&
 			appSource.includes("issueScopeKeys(tree, branchIssueId)") &&
