@@ -2680,6 +2680,13 @@ body[data-ds-dark-theme] .ev-panel {
 	background: var(--dsw-alias-interactive-bg-hover);
 }
 
+/* 鼠标驱动的卡片菜单（设置里的拆分模型）复用调色板行：补 hover 高亮，对齐 dsh .option:hover */
+@media (hover: hover) {
+	.chat-profile-menu .chat-palette-item:hover:not(.is-disabled) {
+		background: var(--dsw-alias-interactive-bg-hover);
+	}
+}
+
 /* modelRoot：dsh ModelSelect 的 .cell（模型 / 级别两行） */
 .chat-model-root-row {
 	height: 34px;
@@ -3403,24 +3410,6 @@ details summary {
 .settings-row-label small {
 	color: var(--dsw-alias-label-tertiary);
 	font: var(--dsw-font-xxxs-11);
-}
-
-.settings-select {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	max-width: 260px;
-	height: 28px;
-	padding: 0 10px;
-	border: 1px solid var(--dsw-alias-border-l1);
-	border-radius: var(--dsw-radius-sm);
-	background: var(--dsw-alias-bg-layer-2);
-}
-
-.settings-select span:first-child {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 
 .settings-number-wrap {

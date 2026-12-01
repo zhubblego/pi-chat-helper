@@ -6423,6 +6423,7 @@ function positionTreeModelMenu() {
 	menu.style.left = `${left}px`;
 	menu.style.top = `${top}px`;
 	menu.style.minWidth = `${menuWidth}px`;
+	menu.style.maxWidth = "min(420px, calc(100vw - 24px))";
 	menu.style.maxHeight = "min(60vh, 420px)";
 	menu.style.overflowY = "auto";
 	menu.style.zIndex = "520";
@@ -6445,40 +6446,50 @@ function renderTreeModelMenu() {
 	const menu = el("settings-tree-model-menu");
 	if (!menu) return;
 	const nodes = [];
-	const section = (text) => h("div", { class: "menu-label", role: "presentation", text });
-	const row = (label, { hint = "", checked = false, chev = false, onPick }) => {
-		const button = h("button", { class: "menu-item", type: "button", role: chev ? "menuitem" : "menuitemradio", "aria-checked": chev ? undefined : String(checked) }, h("span", { class: "menu-item-label", text: label }));
-		if (hint) button.append(h("span", { class: "chat-context-more", text: hint }));
-		if (chev) button.append(h("span", { class: "menu-chev", "aria-hidden": "true", text: "▸" }));
-		button.addEventListener("click", onPick);
-		return button;
-	};
+	const group = (text) => h("div", { class: "chat-palette-group", role: "presentation", text });
+	// 行样式复用对话栏调色板（dsh ModelSelect 的 .option / .cell 复刻），与对话栏模型菜单一个样
+	const option = (label, { hint = "", checked = false, onPick }) =>
+		h(
+			"button",
+			{ class: "chat-palette-item", type: "button", role: "menuitemradio", "aria-checked": String(checked), onclick: onPick },
+			h("span", { class: "chat-palette-check", "aria-hidden": "true", text: checked ? "✓" : "" }),
+			h("span", { class: "chat-palette-label", text: label }),
+			hint ? h("span", { class: "chat-palette-hint", text: hint }) : null,
+		);
+	const cell = (label, value, onPick) =>
+		h(
+			"button",
+			{ class: "chat-palette-item chat-model-root-row", type: "button", role: "menuitem", onclick: onPick },
+			h("span", { class: "chat-model-root-label", text: label }),
+			h("span", { class: "chat-model-root-value", text: value }),
+			h("span", { class: "chat-model-root-chevron", "aria-hidden": "true", text: "›" }),
+		);
 	const rerender = () => {
 		renderTreeModelMenu();
 		positionTreeModelMenu();
 	};
-	const back = () => row("← 返回", { onPick: () => {
+	const back = () => option("← 返回", { onPick: () => {
 		treeMenuView = "root";
 		rerender();
 	} });
 	// 与对话栏模型按钮同款：根层两项「模型 / 级别」（右侧小字是当前值），点进去再选
 	if (treeMenuView === "root") {
 		nodes.push(
-		section("拆分模型"),
-		row("模型", { hint: currentTreeModelLabel(), chev: true, onPick: () => {
+		group("拆分模型"),
+		cell("模型", currentTreeModelLabel(), () => {
 			treeMenuView = "model";
 			rerender();
-		} }),
-		row("思考级别", { hint: currentTreeThinking(), chev: true, onPick: () => {
+		}),
+		cell("思考级别", currentTreeThinking(), () => {
 			treeMenuView = "level";
 			rerender();
-		} }),
+		}),
 	);
 	} else if (treeMenuView === "level") {
-		nodes.push(section("思考级别"), back());
+		nodes.push(group("思考级别"), back());
 		for (const level of SPLIT_THINKING_LEVELS) {
 			nodes.push(
-				row(level, {
+				option(level, {
 					hint: level === "off" ? "不请求思考" : "",
 					checked: level === currentTreeThinking(),
 					onPick: () => {
@@ -6492,24 +6503,24 @@ function renderTreeModelMenu() {
 			);
 		}
 	} else {
-		nodes.push(section("模型"), back());
+		nodes.push(group("模型"), back());
 		if (!settingsModels) {
-			nodes.push(h("div", { class: "menu-label", role: "presentation", text: "正在加载模型…" }));
+			nodes.push(h("div", { class: "chat-palette-loading", role: "presentation", text: "正在加载模型…" }));
 			menu.replaceChildren(...nodes);
 			return;
 		}
 		if (!settingsModels.models.length) {
-			nodes.push(h("div", { class: "menu-label", role: "presentation", text: "没有可用模型（检查 models.json / auth.json）" }));
+			nodes.push(h("div", { class: "chat-palette-empty", role: "presentation", text: "没有可用模型（检查 models.json / auth.json）" }));
 		}
-		let group = "";
+		let provider = "";
 		for (const model of settingsModels.models) {
-			if (model.provider !== group) {
-				group = model.provider;
-				nodes.push(section(group));
+			if (model.provider !== provider) {
+				provider = model.provider;
+				nodes.push(group(provider));
 			}
 			const value = `${model.provider}/${model.id}`;
 			nodes.push(
-				row(model.name, {
+				option(model.name, {
 					hint: model.reasoning ? "推理" : "",
 					checked: globalPrefs.treeSplitModel === value,
 					onPick: () => {

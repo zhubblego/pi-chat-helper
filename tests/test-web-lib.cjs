@@ -996,8 +996,10 @@ const check = (label, cond, extra = "") => {
 			!appSource.includes('el("settings-btn").addEventListener("click"') &&
 			indexSource.includes('id="settings-tree-model"') &&
 			indexSource.includes('id="settings-tree-thinking" class="chat-model-effort"') &&
-			appSource.includes('row("思考级别", { hint: currentTreeThinking(), chev: true') &&
-			appSource.includes('row("← 返回", { onPick:') &&
+			appSource.includes('cell("思考级别", currentTreeThinking(), () => {') &&
+			appSource.includes('option("← 返回", { onPick:') &&
+			indexSource.includes('id="settings-tree-model-menu" class="chat-profile-menu"') &&
+			indexSource.includes('id="settings-tree-model" class="chat-model-label"') &&
 			appSource.includes("thinking: currentTreeThinking(),") &&
 			appSource.includes("function setAppSettingsOpen") &&
 			appSource.includes("/api/models"),
