@@ -2320,6 +2320,20 @@ async function stopServer(child) {
 			residual = "";
 		}
 		check("chat：server.close 后无 fake child 残留", residual === "", residual);
+
+		// 拆分思考级别：设置下拉的 option 值必须与服务端允许的级别一致（防两边漂移）
+		const { SPLIT_THINKING_LEVELS } = await import(pathToFileURL(path.join(ROOT, "trajectory-web", "server", "problem-runner.mjs")).href);
+		const settingsHtml = fs.readFileSync(path.join(WEB, "index.html"), "utf8");
+		const selectStart = settingsHtml.indexOf('id="settings-tree-thinking"');
+		const optionValues =
+			selectStart === -1
+				? []
+				: [...settingsHtml.slice(selectStart, settingsHtml.indexOf("</select>", selectStart)).matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+		check(
+			"拆分思考级别：设置下拉与服务端允许列表一致",
+			JSON.stringify(optionValues) === JSON.stringify([...SPLIT_THINKING_LEVELS]),
+			JSON.stringify({ optionValues, SPLIT_THINKING_LEVELS }),
+		);
 	} catch (err) {
 		check("测试执行", false, err.stack);
 	} finally {

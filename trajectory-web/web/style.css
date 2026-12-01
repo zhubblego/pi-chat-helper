@@ -3423,6 +3423,13 @@ details summary {
 	white-space: nowrap;
 }
 
+/* 原生下拉复用 .settings-select 的外形（拆分思考级别） */
+select.settings-select {
+	cursor: pointer;
+	font: inherit;
+	color: inherit;
+}
+
 .settings-number-wrap {
 	display: inline-flex;
 	align-items: center;

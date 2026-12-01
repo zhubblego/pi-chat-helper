@@ -6379,8 +6379,11 @@ function updateTreeSettingsUi() {
 	if (batchInput) batchInput.value = String(globalPrefs.treeSplitBatchSize ?? 25);
 	const extraInput = el("settings-tree-extra-ctx");
 	if (extraInput) extraInput.checked = globalPrefs.treeSplitExtraContext === true;
-	const thinkingInput = el("settings-tree-thinking");
-	if (thinkingInput) thinkingInput.checked = globalPrefs.treeSplitThinking !== "off";
+	const thinkingSelect = el("settings-tree-thinking");
+	// 不是下拉里的值（旧开关只会存 off/low，其它来源可能存了别的）就回到 off，避免下拉显示空白
+	if (thinkingSelect) {
+		thinkingSelect.value = [...thinkingSelect.options].some((option) => option.value === globalPrefs.treeSplitThinking) ? globalPrefs.treeSplitThinking : "off";
+	}
 	const tickInput = el("settings-tree-tick-step");
 	const tickAuto = el("settings-tree-tick-auto");
 	const tickValue = Number(globalPrefs.treeTickStep) || 0;
@@ -6517,11 +6520,10 @@ el("settings-tree-extra-ctx")?.addEventListener("change", (event) => {
 	setSync(checked ? "已允许拆分时按需查阅本会话额外上下文" : "拆分时仅发送用户提问", "ok");
 });
 el("settings-tree-thinking")?.addEventListener("change", (event) => {
-	const checked = event.target.checked === true;
-	const level = checked ? "low" : "off";
+	const level = event.target.value;
 	globalPrefs.treeSplitThinking = level;
 	queueGlobalPrefs({ treeSplitThinking: level });
-	setSync(checked ? "拆分时开启模型思考（low，会略增 token 与耗时）" : "拆分时不请求模型思考", "ok");
+	setSync(level === "off" ? "拆分时不请求模型思考" : `拆分时模型思考：${level}（会略增 token 与耗时）`, "ok");
 });
 let treeTickTimer = 0;
 function scheduleTreeTickRender() {

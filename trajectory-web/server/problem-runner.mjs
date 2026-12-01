@@ -32,7 +32,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const SPLIT_TOOL_PATH = join(HERE, "..", "problem-split-tool.ts");
 
 const MODEL_RE = /^[a-zA-Z0-9._:@-]+\/[a-zA-Z0-9._:@/-]+$/;
-const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "max"]);
+/** 拆分可选的思考级别（off ＝ 不请求思考）；设置对话框下拉的 option 值与此一致（test-server 守卫）。 */
+export const SPLIT_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "max"]);
+const THINKING_LEVELS = new Set(SPLIT_THINKING_LEVELS);
 const BATCH_TIMEOUT_MS = 120_000;
 const PAUSED_JOB_TTL_MS = 30 * 60_000;
 const FINISHED_JOB_TTL_MS = 5 * 60_000;

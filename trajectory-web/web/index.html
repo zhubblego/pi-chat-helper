@@ -323,11 +323,16 @@
 					<div class="settings-row">
 						<div class="settings-row-label">
 							<span>拆分时模型思考</span>
-							<small>默认关闭；开启后模型的思考过程会折叠显示在拆分状态框（会增加 token 消耗与耗时）</small>
+							<small>默认 off；级别越高思考越多，token 与耗时也越高；思考过程折叠显示在拆分状态框</small>
 						</div>
-						<label class="settings-toggle">
-							<input id="settings-tree-thinking" type="checkbox" aria-label="拆分时开启模型思考" />
-						</label>
+						<select id="settings-tree-thinking" class="settings-select" aria-label="拆分时模型思考级别">
+							<option value="off">off</option>
+							<option value="minimal">minimal</option>
+							<option value="low">low</option>
+							<option value="medium">medium</option>
+							<option value="high">high</option>
+							<option value="max">max</option>
+						</select>
 					</div>
 					<div class="settings-row">
 						<div class="settings-row-label">
