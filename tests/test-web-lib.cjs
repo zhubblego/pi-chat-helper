@@ -874,6 +874,9 @@ const check = (label, cond, extra = "") => {
 			appSource.includes("layoutProblemTree(tree, { step, maxQ })") &&
 			appSource.includes("function treeLaneLabels(") &&
 			appSource.includes("function renderTreeCrumbChips(") &&
+			appSource.includes('title: "回到问题总览", onclick: () => openTopics()') &&
+			appSource.includes('text: "问题总览"') &&
+			appSource.includes("const nodes = [overview, chip(root)];") &&
 			appSource.includes("tree-crumb-chips") &&
 			styleSource.includes(".tree-crumb-chips") &&
 			appSource.includes("treeTickStep") &&

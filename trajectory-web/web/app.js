@@ -1199,7 +1199,7 @@ function updatePerspectiveButton() {
 	}
 }
 
-/** 主题内轨迹视图的面包屑 chips：根问题标题 + 当前分支路径，就地切换分支。 */
+/** 主题内轨迹视图的面包屑 chips：问题总览 › 根问题 › 当前分支路径（祖先到当前问题），就地切换。 */
 function renderTreeCrumbChips(container, tree, branch) {
 	const layout = layoutProblemTree(tree);
 	const activeIssue = branch?.issueId ?? null;
@@ -1212,7 +1212,8 @@ function renderTreeCrumbChips(container, tree, branch) {
 	}
 	const chip = (issue) => {
 		const isRoot = issue === root;
-		const active = isRoot ? !activeIssue : activeIssue === issue.id;
+		// 根 chip：看整棵树、或分支就是根本身（点的轮次属于根问题）时为当前
+		const active = isRoot ? !activeIssue || activeIssue === issue.id : activeIssue === issue.id;
 		const color = layout.colorOfIssue.get(issue.id) ?? "";
 		return h(
 			"button",
@@ -1226,7 +1227,13 @@ function renderTreeCrumbChips(container, tree, branch) {
 			h("span", { class: "tree-crumb-chip-name", text: issue.title }),
 		);
 	};
-	const nodes = [chip(root)];
+	// 最上层固定是总览（不是问题，无色点）：根问题本身就是顶层，没有它就看不到层级、也没有向上的入口
+	const overview = h(
+		"button",
+		{ class: "tree-crumb-chip", type: "button", title: "回到问题总览", onclick: () => openTopics() },
+		h("span", { class: "tree-crumb-chip-name", text: "问题总览" }),
+	);
+	const nodes = [overview, chip(root)];
 	if (activeIssue) {
 		// 只看当前分支的路径：根 + 各级祖先 + 当前问题，隐藏兄弟分支
 		const path = [];
