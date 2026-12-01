@@ -2592,7 +2592,7 @@ async function launchSplitJob({ mode, batchSize, allowExtraContext, tokenLimit, 
 				allowExtraContext,
 				tokenLimit,
 				model,
-				thinking: globalPrefs.treeSplitThinking ?? "off",
+				thinking: currentTreeThinking(),
 			}),
 		});
 		const data = await res.json().catch(() => null);
@@ -6361,6 +6361,16 @@ el("session-search").addEventListener("input", (e) => {
 let settingsModels = null; // { models: [{provider,id,name}], providers: [] }
 let settingsModelsAt = 0;
 const SETTINGS_MODELS_TTL_MS = 60_000;
+/** 拆分可选的思考级别；与服务端 problem-runner.mjs 的 SPLIT_THINKING_LEVELS 一致（test-server 守卫）。 */
+const SPLIT_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "max"]);
+
+/** 偏好里存了列表外的值（旧开关只会存 off/low）就按 off 处理，按钮小字与菜单勾选、报价请求都用它。 */
+function currentTreeThinking() {
+	return SPLIT_THINKING_LEVELS.includes(globalPrefs.treeSplitThinking) ? globalPrefs.treeSplitThinking : "off";
+}
+
+/** 拆分模型菜单当前层：root（模型 / 思考级别）| model | level。 */
+let treeMenuView = "root";
 
 function currentTreeModelLabel() {
 	const value = globalPrefs.treeSplitModel;
@@ -6379,10 +6389,10 @@ function updateTreeSettingsUi() {
 	if (batchInput) batchInput.value = String(globalPrefs.treeSplitBatchSize ?? 25);
 	const extraInput = el("settings-tree-extra-ctx");
 	if (extraInput) extraInput.checked = globalPrefs.treeSplitExtraContext === true;
-	const thinkingSelect = el("settings-tree-thinking");
-	// 不是下拉里的值（旧开关只会存 off/low，其它来源可能存了别的）就回到 off，避免下拉显示空白
-	if (thinkingSelect) {
-		thinkingSelect.value = [...thinkingSelect.options].some((option) => option.value === globalPrefs.treeSplitThinking) ? globalPrefs.treeSplitThinking : "off";
+	const thinkingChip = el("settings-tree-thinking");
+	if (thinkingChip) {
+		thinkingChip.textContent = currentTreeThinking();
+		thinkingChip.title = `拆分时模型思考：${currentTreeThinking()}`;
 	}
 	const tickInput = el("settings-tree-tick-step");
 	const tickAuto = el("settings-tree-tick-auto");
@@ -6404,7 +6414,9 @@ function positionTreeModelMenu() {
 	const rect = button.getBoundingClientRect();
 	const menuWidth = Math.max(240, Math.round(rect.width));
 	const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - menuWidth - 8));
-	const estimated = Math.min(360, (settingsModels?.models?.length ?? 0) * 30 + 120);
+	// 按当前层估高：根层 2 行，级别层 6＋返回，模型层按模型数
+	const rows = treeMenuView === "root" ? 2 : treeMenuView === "level" ? SPLIT_THINKING_LEVELS.length + 1 : (settingsModels?.models?.length ?? 0) + 3;
+	const estimated = Math.min(360, rows * 30 + 60);
 	const below = rect.bottom + 4;
 	const top = below + estimated > window.innerHeight - 8 ? Math.max(8, rect.top - estimated - 4) : below;
 	menu.style.position = "fixed";
@@ -6422,6 +6434,7 @@ function setTreeModelMenuOpen(open) {
 	menu.hidden = !open;
 	el("settings-tree-model").setAttribute("aria-expanded", String(open));
 	if (open) {
+		treeMenuView = "root";
 		positionTreeModelMenu();
 		renderTreeModelMenu();
 		positionTreeModelMenu();
@@ -6432,34 +6445,83 @@ function renderTreeModelMenu() {
 	const menu = el("settings-tree-model-menu");
 	if (!menu) return;
 	const nodes = [];
-	const item = (value, label, hint, checked) => {
-		const button = h("button", { class: "menu-item", type: "button", role: "menuitemradio", "aria-checked": String(checked) }, h("span", { class: "menu-item-label", text: label }));
+	const section = (text) => h("div", { class: "menu-label", role: "presentation", text });
+	const row = (label, { hint = "", checked = false, chev = false, onPick }) => {
+		const button = h("button", { class: "menu-item", type: "button", role: chev ? "menuitem" : "menuitemradio", "aria-checked": chev ? undefined : String(checked) }, h("span", { class: "menu-item-label", text: label }));
 		if (hint) button.append(h("span", { class: "chat-context-more", text: hint }));
-		button.addEventListener("click", () => {
-			globalPrefs.treeSplitModel = value;
-			queueGlobalPrefs({ treeSplitModel: value });
-			updateTreeSettingsUi();
-			setTreeModelMenuOpen(false);
-			setSync(value ? `拆分模型：${label}` : "拆分模型已清空", "ok");
-		});
+		if (chev) button.append(h("span", { class: "menu-chev", "aria-hidden": "true", text: "▸" }));
+		button.addEventListener("click", onPick);
 		return button;
 	};
-	if (!settingsModels) {
-		nodes.push(h("div", { class: "menu-label", role: "presentation", text: "正在加载模型…" }));
-		menu.replaceChildren(...nodes);
-		return;
-	}
-	if (!settingsModels.models.length) {
-		nodes.push(h("div", { class: "menu-label", role: "presentation", text: "没有可用模型（检查 models.json / auth.json）" }));
-	}
-	let group = "";
-	for (const model of settingsModels.models) {
-		if (model.provider !== group) {
-			group = model.provider;
-			nodes.push(h("div", { class: "menu-label", role: "presentation", text: group }));
+	const rerender = () => {
+		renderTreeModelMenu();
+		positionTreeModelMenu();
+	};
+	const back = () => row("← 返回", { onPick: () => {
+		treeMenuView = "root";
+		rerender();
+	} });
+	// 与对话栏模型按钮同款：根层两项「模型 / 级别」（右侧小字是当前值），点进去再选
+	if (treeMenuView === "root") {
+		nodes.push(
+		section("拆分模型"),
+		row("模型", { hint: currentTreeModelLabel(), chev: true, onPick: () => {
+			treeMenuView = "model";
+			rerender();
+		} }),
+		row("思考级别", { hint: currentTreeThinking(), chev: true, onPick: () => {
+			treeMenuView = "level";
+			rerender();
+		} }),
+	);
+	} else if (treeMenuView === "level") {
+		nodes.push(section("思考级别"), back());
+		for (const level of SPLIT_THINKING_LEVELS) {
+			nodes.push(
+				row(level, {
+					hint: level === "off" ? "不请求思考" : "",
+					checked: level === currentTreeThinking(),
+					onPick: () => {
+						globalPrefs.treeSplitThinking = level;
+						queueGlobalPrefs({ treeSplitThinking: level });
+						updateTreeSettingsUi();
+						setTreeModelMenuOpen(false);
+						setSync(level === "off" ? "拆分时不请求模型思考" : `拆分时模型思考：${level}（会略增 token 与耗时）`, "ok");
+					},
+				}),
+			);
 		}
-		const value = `${model.provider}/${model.id}`;
-		nodes.push(item(value, model.name, model.reasoning ? "推理" : "", globalPrefs.treeSplitModel === value));
+	} else {
+		nodes.push(section("模型"), back());
+		if (!settingsModels) {
+			nodes.push(h("div", { class: "menu-label", role: "presentation", text: "正在加载模型…" }));
+			menu.replaceChildren(...nodes);
+			return;
+		}
+		if (!settingsModels.models.length) {
+			nodes.push(h("div", { class: "menu-label", role: "presentation", text: "没有可用模型（检查 models.json / auth.json）" }));
+		}
+		let group = "";
+		for (const model of settingsModels.models) {
+			if (model.provider !== group) {
+				group = model.provider;
+				nodes.push(section(group));
+			}
+			const value = `${model.provider}/${model.id}`;
+			nodes.push(
+				row(model.name, {
+					hint: model.reasoning ? "推理" : "",
+					checked: globalPrefs.treeSplitModel === value,
+					onPick: () => {
+						globalPrefs.treeSplitModel = value;
+						queueGlobalPrefs({ treeSplitModel: value });
+						updateTreeSettingsUi();
+						setTreeModelMenuOpen(false);
+						setSync(value ? `拆分模型：${model.name}` : "拆分模型已清空", "ok");
+					},
+				}),
+			);
+		}
 	}
 	menu.replaceChildren(...nodes);
 }
@@ -6518,12 +6580,6 @@ el("settings-tree-extra-ctx")?.addEventListener("change", (event) => {
 	globalPrefs.treeSplitExtraContext = checked;
 	queueGlobalPrefs({ treeSplitExtraContext: checked });
 	setSync(checked ? "已允许拆分时按需查阅本会话额外上下文" : "拆分时仅发送用户提问", "ok");
-});
-el("settings-tree-thinking")?.addEventListener("change", (event) => {
-	const level = event.target.value;
-	globalPrefs.treeSplitThinking = level;
-	queueGlobalPrefs({ treeSplitThinking: level });
-	setSync(level === "off" ? "拆分时不请求模型思考" : `拆分时模型思考：${level}（会略增 token 与耗时）`, "ok");
 });
 let treeTickTimer = 0;
 function scheduleTreeTickRender() {

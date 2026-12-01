@@ -291,11 +291,12 @@
 					<div class="settings-row">
 						<div class="settings-row-label">
 							<span>拆分模型</span>
-							<small>用于按批分析用户提问、构建问题与子问题</small>
+							<small>用于按批分析用户提问、构建问题与子问题；按钮右侧小字是拆分时的模型思考级别，菜单里可改</small>
 						</div>
 						<div id="settings-tree-model-root" class="menu-root">
 							<button id="settings-tree-model" class="tb-btn settings-select" type="button" aria-haspopup="menu" aria-expanded="false">
 								<span id="settings-tree-model-label">未选择</span>
+								<span id="settings-tree-thinking" class="chat-model-effort" title="拆分时模型思考级别">off</span>
 								<span class="tb-chevron" aria-hidden="true">⌄</span>
 							</button>
 							<div id="settings-tree-model-menu" class="menu" role="menu" hidden></div>
@@ -319,20 +320,6 @@
 						<label class="settings-toggle">
 							<input id="settings-tree-extra-ctx" type="checkbox" aria-label="允许查阅额外上下文" />
 						</label>
-					</div>
-					<div class="settings-row">
-						<div class="settings-row-label">
-							<span>拆分时模型思考</span>
-							<small>默认 off；级别越高思考越多，token 与耗时也越高；思考过程折叠显示在拆分状态框</small>
-						</div>
-						<select id="settings-tree-thinking" class="settings-select" aria-label="拆分时模型思考级别">
-							<option value="off">off</option>
-							<option value="minimal">minimal</option>
-							<option value="low">low</option>
-							<option value="medium">medium</option>
-							<option value="high">high</option>
-							<option value="max">max</option>
-						</select>
 					</div>
 					<div class="settings-row">
 						<div class="settings-row-label">

@@ -995,6 +995,10 @@ const check = (label, cond, extra = "") => {
 			appSource.includes('action === "config"') &&
 			!appSource.includes('el("settings-btn").addEventListener("click"') &&
 			indexSource.includes('id="settings-tree-model"') &&
+			indexSource.includes('id="settings-tree-thinking" class="chat-model-effort"') &&
+			appSource.includes('row("思考级别", { hint: currentTreeThinking(), chev: true') &&
+			appSource.includes('row("← 返回", { onPick:') &&
+			appSource.includes("thinking: currentTreeThinking(),") &&
 			appSource.includes("function setAppSettingsOpen") &&
 			appSource.includes("/api/models"),
 			!knowledgeCss.includes(".kb-side {") &&
