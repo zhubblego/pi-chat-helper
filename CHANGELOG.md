@@ -12,6 +12,8 @@ pi 安装／更新后，首次新开会话会在顶部展示两个版本之间�
 
 - **拆分模型可选具体思考级别**：并入设置 → 问题树的「拆分模型」菜单按钮，控件复刻 deepseek-harness `ModelSelect`，与对话栏模型按钮同一套类：按钮（`.chat-model-label`，模型名＋级别小字＋SVG 箭头，28px 无边框）；菜单卡片（`.chat-profile-menu`）两层——根层「模型 › 当前值」「思考级别 › 当前值」（`.chat-model-root-row`），点进去是 34px/13px 的 `.chat-palette-item` 列表，前置 ✓ 勾选当前值，可选 `off / minimal / low / medium / high / max` （与服务端允许列表同源，test-server 守卫两边一致），「← 返回」回根层。原来开启只能得到 `low`。偏好里存了列表外的值时按 `off` 处理，报价请求同口径。原 `.settings-select` 按钮样式随之删除。
 
+- **设置对话框整卡改到常规尺度**：按 dsh 设置页复刻——分组变成 dsh `GeneralSection` 的卡片（0.5px 描边、radius-xl），行按 `DeveloperToolsRow`（16px 行距、24px 间距、行间 0.5px 分隔线），标题 14/20、说明 12/18 label-secondary；布尔开关换成 dsh `Switch`（36×20 胶囊、16px 圆拇指，关 border-l3 / 开 brand）；「自动」换成 dsh `Checkbox`（16px、0.5px border-l4、选中 brand 填充＋✓）；数字输入换成 dsh `Input`（32px、0.5px border-l4、radius-md、layer-1 底、14/22，去掉了原生步进箭头；拆分报价框里的数字输入同款）；滑块 dsh 没有原语，只对齐尺度与 token（16px 拇指、4px 轨道 border-l3、brand 填充）。
+
 - **命名统一与刻度视觉**：UI 中「问题树」「主题」统一改为「问题」（视图菜单、拆分菜单/状态/报价/确认文案、设置分组、列头、空态与提示）；列头刻度改为 26px 虚线时间轴 + 里程碑圆点（末位主题色高亮）；问题列与画布间分隔线的 hover 由蓝色改为中性灰。
 
 - **配置入口与拆分菜单宽度**：拆分菜单新增「配置」项（齿轮图标）打开现有设置对话框；原齿轮设置按钮保留但点击不再响应（入口迁移过渡期）；拆分菜单去掉 196px 最小宽度，改为按内容自适应（`width:max-content`，上限 280px/86vw）。

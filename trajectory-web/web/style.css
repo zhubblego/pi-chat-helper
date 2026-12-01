@@ -3380,36 +3380,54 @@ details summary {
 	color: var(--dsw-alias-label-primary);
 }
 
+/* 行／分组／卡片：复刻 dsh 设置页（ui-settings-general GeneralSection.card + DeveloperToolsRow）
+   —— 14/20 标题、12/18 label-secondary 说明、行距 16px、行间 0.5px border-l2、卡片 0.5px 描边 radius-xl */
 .settings-body {
 	padding: 14px 16px 18px;
 	overflow-y: auto;
 }
 
+.settings-section {
+	padding: 0 16px;
+	border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+	border-radius: var(--dsw-radius-xl);
+	background: var(--dsw-alias-settings-card-fill);
+}
+
 .settings-section h3 {
-	margin: 0 0 10px;
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxs-strong-12);
+	margin: 0;
+	padding: 14px 0 0;
+	color: var(--dsw-alias-label-primary);
+	font-size: 13px;
+	line-height: 22px;
+	font-weight: 500;
 }
 
 .settings-row {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
-	padding: 8px 0;
+	gap: 24px;
+	padding: 16px 0;
+}
+
+.settings-row + .settings-row {
+	border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 .settings-row-label {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
 	color: var(--dsw-alias-label-primary);
-	font: var(--dsw-font-xs-13);
+	font-size: 14px;
+	line-height: 20px;
 }
 
 .settings-row-label small {
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxxs-11);
+	margin-top: 4px;
+	color: var(--dsw-alias-label-secondary);
+	font-size: 12px;
+	line-height: 18px;
 }
 
 .settings-number-wrap {
@@ -3426,9 +3444,10 @@ details summary {
 	flex: none;
 }
 
+/* dsh 没有 slider 原语：滑块只对齐尺度与 token（16px 拇指＝Switch 拇指，4px 轨道 border-l3，brand 填充） */
 .settings-range {
 	width: 160px;
-	height: 18px;
+	height: 20px;
 	appearance: none;
 	background: transparent;
 	cursor: pointer;
@@ -3437,54 +3456,85 @@ details summary {
 .settings-range::-webkit-slider-runnable-track {
 	height: 4px;
 	border-radius: 999px;
-	background: var(--dsw-alias-border-l2);
+	background: var(--dsw-alias-border-l3);
 }
 
 .settings-range::-webkit-slider-thumb {
-	width: 12px;
-	height: 12px;
-	margin-top: -4px;
+	width: 16px;
+	height: 16px;
+	margin-top: -6px;
 	border: 0;
 	border-radius: 50%;
-	background: var(--dsw-alias-state-business-primary);
+	background: var(--dsw-alias-brand-primary);
 	appearance: none;
 }
 
 .settings-range::-moz-range-track {
 	height: 4px;
 	border-radius: 999px;
-	background: var(--dsw-alias-border-l2);
+	background: var(--dsw-alias-border-l3);
 }
 
 .settings-range::-moz-range-thumb {
-	width: 12px;
-	height: 12px;
+	width: 16px;
+	height: 16px;
 	border: 0;
 	border-radius: 50%;
-	background: var(--dsw-alias-state-business-primary);
+	background: var(--dsw-alias-brand-primary);
 }
 
 .settings-range-value {
-	min-width: 40px;
+	min-width: 44px;
 	color: var(--dsw-alias-label-secondary);
-	font: var(--dsw-font-xxs-12);
+	font-size: 12px;
+	line-height: 18px;
 	text-align: right;
 }
 
-.settings-auto {
+/* 复选框：复刻 dsh Checkbox（16px、0.5px border-l4、radius-xs、layer-1 底；选中 brand 填充＋12px 前景勾） */
+.settings-checkbox {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
+	gap: 8px;
 	flex: none;
-	color: var(--dsw-alias-label-secondary);
-	font: var(--dsw-font-xxs-12);
+	font-size: 14px;
+	line-height: 20px;
+	color: var(--dsw-alias-label-primary);
 	cursor: pointer;
 }
 
-.settings-auto input {
-	width: 14px;
-	height: 14px;
-	cursor: pointer;
+.settings-checkbox input {
+	position: relative;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	border: 0.5px solid var(--dsw-alias-border-l4);
+	border-radius: var(--dsw-radius-xs);
+	background: var(--dsw-alias-bg-layer-1);
+	appearance: none;
+	cursor: inherit;
+}
+
+.settings-checkbox input:checked {
+	border-color: var(--dsw-alias-button-primary-fill);
+	background: var(--dsw-alias-button-primary-fill);
+}
+
+.settings-checkbox input:checked::after {
+	content: "✓";
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 12px;
+	line-height: 12px;
+	color: var(--dsw-alias-label-primary-foreground);
+}
+
+.settings-checkbox input:focus-visible {
+	outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+	outline-offset: 2px;
 }
 
 .settings-range:disabled {
@@ -3492,34 +3542,87 @@ details summary {
 	cursor: not-allowed;
 }
 
+/* 数字输入：复刻 dsh Input（32px、0.5px border-l4、radius-md、layer-1 底、14/22 正文，聚焦 business 描边） */
 .settings-number {
 	width: 72px;
-	height: 28px;
+	height: 32px;
 	padding: 0 8px;
-	border: 1px solid var(--dsw-alias-border-l1);
-	border-radius: var(--dsw-radius-sm);
-	background: var(--dsw-alias-bg-layer-2);
+	border: 0.5px solid var(--dsw-alias-border-l4);
+	border-radius: var(--dsw-radius-md);
+	background: var(--dsw-alias-bg-layer-1);
 	color: var(--dsw-alias-label-primary);
-	font: var(--dsw-font-xs-13);
+	font-size: 14px;
+	line-height: 22px;
 	text-align: right;
+	appearance: textfield;
+}
+
+.settings-number:focus-visible {
+	outline: none;
+	border-color: var(--dsw-alias-state-business-primary);
+}
+
+.settings-number::-webkit-outer-spin-button,
+.settings-number::-webkit-inner-spin-button {
+	margin: 0;
+	appearance: none;
 }
 
 .settings-unit {
-	color: var(--dsw-alias-label-tertiary);
-	font: var(--dsw-font-xxs-12);
+	color: var(--dsw-alias-label-secondary);
+	font-size: 12px;
+	line-height: 18px;
 }
 
-.settings-toggle {
+/* 开关：复刻 dsh Switch（36×20 胶囊、16px 圆拇指；关 border-l3 / 开 brand；原生 checkbox 承载状态与焦点） */
+.settings-switch {
+	position: relative;
 	display: inline-flex;
-	align-items: center;
-	cursor: pointer;
 	flex: none;
+	width: 36px;
+	height: 20px;
+	padding: 2px;
+	border-radius: 999px;
+	background: var(--dsw-alias-border-l3);
+	cursor: pointer;
 }
 
-.settings-toggle input {
+.settings-switch:has(input:checked) {
+	background: var(--dsw-alias-brand-primary);
+}
+
+.settings-switch:has(input:disabled) {
+	cursor: default;
+	opacity: 0.5;
+}
+
+.settings-switch input {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	opacity: 0;
+	cursor: inherit;
+}
+
+.settings-switch-thumb {
+	display: block;
 	width: 16px;
 	height: 16px;
-	cursor: pointer;
+	border-radius: 50%;
+	background: var(--dsw-alias-switch-thumb);
+	transition: transform 120ms ease;
+}
+
+.settings-switch:has(input:checked) .settings-switch-thumb {
+	background: var(--dsw-alias-label-primary-foreground);
+	transform: translateX(16px);
+}
+
+.settings-switch input:focus-visible ~ .settings-switch-thumb {
+	outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+	outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------- 主题树 */

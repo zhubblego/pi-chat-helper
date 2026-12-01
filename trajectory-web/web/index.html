@@ -317,8 +317,9 @@
 							<span>允许查阅额外上下文</span>
 							<small>默认仅发送用户提问；开启后指代不明时允许只读查阅本会话 AI 回答与工具摘要（每批限 2 次）</small>
 						</div>
-						<label class="settings-toggle">
+						<label class="settings-switch">
 							<input id="settings-tree-extra-ctx" type="checkbox" aria-label="允许查阅额外上下文" />
+							<span class="settings-switch-thumb" aria-hidden="true"></span>
 						</label>
 					</div>
 					<div class="settings-row">
@@ -327,7 +328,7 @@
 							<small>问题每轮之间的横向距离；「自动」铺满主区，拖动滑块可固定间距（8–120px）</small>
 						</div>
 						<div class="settings-range-wrap">
-							<label class="settings-auto">
+							<label class="settings-checkbox">
 								<input id="settings-tree-tick-auto" type="checkbox" aria-label="刻度间距自动" />
 								<span>自动</span>
 							</label>
