@@ -1192,6 +1192,13 @@ body[data-ds-dark-theme] .ev-check:indeterminate {
 	min-width: 64px;
 }
 
+/* 轮头行级控件（勾选／剪刀）与条目行的同类控件左对齐：条目的行内缩进 = q-body 12 + .ev 左边框 2 + .ev 内边距 10，
+   轮头默认内边距只有 16，控件在首位时补到 24（主题视图控件排在轮次号之后，不受影响） */
+.q-head:has(> .q-check:first-child),
+.q-head:has(> .q-eye:first-child) {
+	padding-left: 24px;
+}
+
 .q-head .q-stats {
 	margin-left: auto;
 	color: var(--dsw-alias-label-tertiary);

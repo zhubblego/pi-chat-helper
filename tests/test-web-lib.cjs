@@ -1030,6 +1030,10 @@ const check = (label, cond, extra = "") => {
 	check("裁剪与选中两套业务分开（croppedEntries / selectedEvs 互不影响）", appSource.includes("state.croppedEntries.has(entryIdOf(ev))") && appSource.includes("state.selectedEvs.has(ev.id)") && appSource.split("state.croppedEntries = new Set()").length - 1 === 2);
 	check("行级控件复用轮次控件样式 + 行内五列网格", /\.q-eye,\n\.ev-eye \{/.test(styleSource) && /\.q-check,\n\.ev-check \{/.test(styleSource) && /grid-template-columns: 18px 13px 60px 1fr auto/.test(styleSource));
 	check(
+		"轮头勾选／剪刀在首位时与条目行控件左对齐（padding-left 24 = q-body 12 + .ev 边框 2 + 内边距 10）",
+		/\.q-head:has\(> \.q-check:first-child\),\n\.q-head:has\(> \.q-eye:first-child\) \{\n\tpadding-left: 24px;/.test(styleSource),
+	);
+	check(
 		"详情弹窗居中卡片样式（overlay 遮罩/宽度封顶/内滚）",
 		styleSource.includes(".ev-overlay") &&
 			styleSource.includes("place-items: center") &&
