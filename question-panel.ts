@@ -828,8 +828,8 @@ export class QuestionPanelComponent implements Component {
 		return lines;
 	}
 
-	/** 节点详情行（已按宽度 wrap，可直接进详情区） */
-	private detailLines(node: TurnNode, dw: number): string[] {
+	/** 节点详情行（已按宽度 wrap，可直接进详情区；Markdown.render 返回只读数组，调用方只读不写） */
+	private detailLines(node: TurnNode, dw: number): readonly string[] {
 		const theme = this.theme;
 		const wrap = (text: string): string[] => {
 			const out: string[] = [];
