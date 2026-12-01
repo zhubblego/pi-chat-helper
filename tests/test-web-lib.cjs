@@ -1095,13 +1095,6 @@ const check = (label, cond, extra = "") => {
 			!appSource.includes("jumpToBoundary") &&
 			!styleSource.includes(".dv-jump"),
 	);
-	check(
-		"聚焦会话接线：轮询存 focusSessionId＋列表渲染「当前」徽标",
-		appSource.includes("state.focusSessionId = j.focusSessionId ?? null") &&
-			appSource.includes('class: "focus-badge"') &&
-			appSource.includes("最新心跳控制台所在会话") &&
-			styleSource.includes(".focus-badge"),
-	);
 
 	// ---- 会话右键菜单：复制 Session ID＋两步确认删除（支持多选批量） ----
 	check(

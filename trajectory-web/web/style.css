@@ -531,17 +531,6 @@ body {
 	animation: tw-pulse 1.6s var(--ds-ease-in-out) infinite;
 }
 
-/* 聚焦徽标：最新心跳控制台所在会话（分离模式的「当前在做什么」信号） */
-.focus-badge {
-	flex: none;
-	padding: 0 5px;
-	border-radius: var(--dsw-radius-xs);
-	font: var(--dsw-font-xxxs-strong-11);
-	background: var(--dsw-alias-state-business-tertiary);
-	color: var(--dsw-alias-state-business-primary);
-	line-height: 16px;
-}
-
 /* 控制台桥状态：和 live 文件活跃点分开，用方形描边避免混淆 */
 .console-badge {
 	width: 7px;
