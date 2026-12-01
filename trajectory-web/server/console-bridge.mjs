@@ -63,6 +63,18 @@ export function sameSessionFile(a, b) {
 	return process.platform === "win32" ? ca.toLowerCase() === cb.toLowerCase() : ca === cb;
 }
 
+/**
+ * 同进程「同会话」活桥登记（挂在 globalThis 上，模块被加载两份也互相可见）。
+ * 实测出现过：同进程同会话两座活桥，旧实例一直没收到 session_shutdown，继续心跳，
+ * 注册表里出现同 pid 同会话的两条，转发被判「多个控制台」（触发路径待确认；标准 /reload 会正常投递）。
+ * 新桥启动时在这里直接关掉旧桥，不依赖 shutdown 是否送达。
+ */
+const PEERS = Symbol.for("pi-chat-helper.console-bridge.peers");
+function peerBridges() {
+	if (!(globalThis[PEERS] instanceof Map)) globalThis[PEERS] = new Map();
+	return globalThis[PEERS];
+}
+
 function isLoopbackRequest(req) {
 	const address = req.socket?.remoteAddress;
 	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
@@ -188,6 +200,7 @@ export function createConsoleBridge(options) {
 	let state = "idle";
 	let optimisticBusy = false;
 	let heartbeatTimer = null;
+	let peerKey = null; // 本实例在 peerBridges() 里占用的会话文件（关闭或换会话时让出）
 	/** 串行处理 forward：避免两个请求同时看到 idle 并同时 send。 */
 	let chain = Promise.resolve();
 
@@ -497,11 +510,23 @@ export function createConsoleBridge(options) {
 			await close();
 			return false;
 		}
+		// 同进程同会话只保留最新一座活桥：旧实例没收到 session_shutdown 时在这里被关掉
+		const peers = peerBridges();
+		if (peerKey && peerKey !== canonical && peers.get(peerKey) === api) peers.delete(peerKey);
+		const peer = peers.get(canonical);
+		if (peer && peer !== api) void peer.close();
+		peers.set(canonical, api);
+		peerKey = canonical;
 		startHeartbeat();
 		return true;
 	}
 
 	async function close() {
+		if (peerKey) {
+			const peers = peerBridges();
+			if (peers.get(peerKey) === api) peers.delete(peerKey);
+			peerKey = null;
+		}
 		if (heartbeatTimer) {
 			clearInterval(heartbeatTimer);
 			heartbeatTimer = null;
@@ -543,7 +568,7 @@ export function createConsoleBridge(options) {
 		}
 	}
 
-	return {
+	const api = {
 		start,
 		close,
 		/** 由 agent_start / agent_settled 驱动；会清除 forward 的乐观忙碌标记。 */
@@ -557,4 +582,5 @@ export function createConsoleBridge(options) {
 			return registrationPath;
 		},
 	};
+	return api;
 }

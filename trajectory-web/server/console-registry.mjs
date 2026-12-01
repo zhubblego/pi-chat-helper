@@ -87,7 +87,22 @@ export function readConsoles(options = {}) {
 		records.push(record);
 	}
 	records.sort((a, b) => b.heartbeatMs - a.heartbeatMs);
-	return records;
+	// 同 pid 同会话只留 startedAt 最新的一条：旧桥实例没被关掉时会和新桥同时心跳，
+	// 按心跳排序两者轮流在前，转发会被判「多个控制台」；新桥（startedAt 晚）才是 runtime 还活着的那个。
+	const newest = new Map();
+	for (const record of records) {
+		const key = `${record.pid}\u0000${canonicalSessionFile(record.sessionFile)}`;
+		const prev = newest.get(key);
+		if (!prev || laterStart(record, prev)) newest.set(key, record);
+	}
+	return [...newest.values()].sort((a, b) => b.heartbeatMs - a.heartbeatMs);
+}
+
+/** startedAt 晚者胜；任一方缺 startedAt 时保持已排好的心跳序（不换）。 */
+function laterStart(a, b) {
+	const sa = Date.parse(a.startedAt ?? "");
+	const sb = Date.parse(b.startedAt ?? "");
+	return Number.isFinite(sa) && Number.isFinite(sb) && sa > sb;
 }
 
 /**

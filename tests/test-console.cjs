@@ -142,9 +142,17 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		check("无 cropOps 的注册不带 capabilities 字段", !("capabilities" in reg));
 		const cropCalls = [];
 		let cropError = null;
+		// 能力桥用独立会话：同进程同会话只留一座活桥（后启动的会关掉先前的），不能与上面的 bridge 共用会话
+		const sideCtx = (name) => {
+			const file = path.join(tmp, `session-${name}.jsonl`);
+			fs.writeFileSync(file, `{"type":"session","id":"${name}"}\n`);
+			return { ...ctx, sessionManager: { ...ctx.sessionManager, getSessionFile: () => file, getSessionId: () => `sess-${name}` } };
+		};
+		const cropCtx = sideCtx("crop");
+		const cropSession = cropCtx.sessionManager.getSessionFile();
 		const cropBridge = createConsoleBridge({
 			pi,
-			getCtx: () => ctx,
+			getCtx: () => cropCtx,
 			agentDir,
 			heartbeatMs: 20,
 			cropOps: {
@@ -185,29 +193,29 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		const cropOnPlain = await fetch(`${base}/crop`, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${reg.token}` },
-			body: JSON.stringify({ op: "round", sessionFile: sessionA, qIndex: 0, hidden: true }),
+			body: JSON.stringify({ op: "round", sessionFile: cropSession, qIndex: 0, hidden: true }),
 		});
 		check("无 crop 能力的桥 /crop 404", cropOnPlain.status === 404, String(cropOnPlain.status));
-		const cropNoAuth = await postCrop({ op: "round", sessionFile: sessionA, qIndex: 0, hidden: true }, { token: "" });
+		const cropNoAuth = await postCrop({ op: "round", sessionFile: cropSession, qIndex: 0, hidden: true }, { token: "" });
 		check("/crop 缺 token 401", cropNoAuth.res.status === 401 && cropNoAuth.json?.code === "unauthorized", cropNoAuth.text);
-		const cr1 = await postCrop({ op: "round", sessionFile: sessionA, qIndex: 2, hidden: true });
+		const cr1 = await postCrop({ op: "round", sessionFile: cropSession, qIndex: 2, hidden: true });
 		check(
 			"/crop round 回调收到 canonical 会话与参数",
-			cr1.res.status === 200 && cr1.json?.ok === true && cropCalls.at(-1)[0] === "round" && cropCalls.at(-1)[1].qIndex === 2 && cropCalls.at(-1)[1].hidden === true && cropCalls.at(-1)[1].sessionFile === canonicalSessionFile(sessionA),
+			cr1.res.status === 200 && cr1.json?.ok === true && cropCalls.at(-1)[0] === "round" && cropCalls.at(-1)[1].qIndex === 2 && cropCalls.at(-1)[1].hidden === true && cropCalls.at(-1)[1].sessionFile === canonicalSessionFile(cropSession),
 			cr1.text,
 		);
-		const cr2 = await postCrop({ op: "entry", sessionFile: sessionA, entryId: "e1", cropped: false });
+		const cr2 = await postCrop({ op: "entry", sessionFile: cropSession, entryId: "e1", cropped: false });
 		check("/crop entry 回调收到参数", cr2.res.status === 200 && cropCalls.at(-1)[0] === "entry" && cropCalls.at(-1)[1].entryId === "e1" && cropCalls.at(-1)[1].cropped === false, cr2.text);
 		const cr3 = await postCrop({ op: "round", sessionFile: sessionB, qIndex: 0, hidden: true });
 		check("/crop 会话不匹配 409", cr3.res.status === 409 && cr3.json?.code === "session_mismatch", cr3.text);
-		const cr4 = await postCrop({ op: "wat", sessionFile: sessionA });
+		const cr4 = await postCrop({ op: "wat", sessionFile: cropSession });
 		check("/crop op 非法 400", cr4.res.status === 400, cr4.text);
-		const cr5 = await postCrop({ op: "round", sessionFile: sessionA, qIndex: -1 });
+		const cr5 = await postCrop({ op: "round", sessionFile: cropSession, qIndex: -1 });
 		check("/crop qIndex 非法 400", cr5.res.status === 400, cr5.text);
-		const cr6 = await postCrop({ op: "entry", sessionFile: sessionA });
+		const cr6 = await postCrop({ op: "entry", sessionFile: cropSession });
 		check("/crop 缺 entryId 400", cr6.res.status === 400, cr6.text);
 		cropError = "轮次 9 不存在";
-		const cr7 = await postCrop({ op: "round", sessionFile: sessionA, qIndex: 9, hidden: true });
+		const cr7 = await postCrop({ op: "round", sessionFile: cropSession, qIndex: 9, hidden: true });
 		check("/crop 回调错误透传 409", cr7.res.status === 409 && cr7.json?.error === "轮次 9 不存在", cr7.text);
 		cropError = null;
 		const recs = registry.readConsoles({ consolesDir });
@@ -220,7 +228,7 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		await cropBridge.close();
 		const toolBridge = createConsoleBridge({
 			pi,
-			getCtx: () => ctx,
+			getCtx: () => sideCtx("tool"),
 			agentDir,
 			heartbeatMs: 20,
 			toolOrigins: () => ({
@@ -333,6 +341,24 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		check("close 后端口关闭", closed);
 		bridge = null;
 
+		// 同进程同会话：第二座桥启动时直接关掉旧桥（pi 重建 runtime 时旧实例不一定收到 session_shutdown 的兜底）。
+		const first = createConsoleBridge({ pi, getCtx: () => ctx, agentDir, heartbeatMs: 20 });
+		check("接管：旧桥启动", (await first.start()) === true);
+		const second = createConsoleBridge({ pi, getCtx: () => ctx, agentDir, heartbeatMs: 20 });
+		check("接管：新桥启动", (await second.start()) === true);
+		await delay(60); // 超过旧桥一个心跳周期：没被关掉的话注册文件会被继续重写
+		const afterTakeover = fs.readdirSync(consolesDir).filter((name) => name.endsWith(".json"));
+		check(
+			"接管：注册目录只剩新桥一份，旧桥端口/注册已清",
+			afterTakeover.length === 1 &&
+				afterTakeover[0] === path.basename(second.registrationPath) &&
+				first.port === null &&
+				first.registrationPath === null,
+			JSON.stringify({ afterTakeover, firstPort: first.port, firstReg: first.registrationPath }),
+		);
+		await second.close();
+		check("接管：新桥关闭后目录为空", fs.readdirSync(consolesDir).filter((name) => name.endsWith(".json")).length === 0);
+
 		// 非 TUI / 未加载 / 显式关闭：不注册、不监听。
 		for (const [label, mode, env] of [
 			["RPC 不注册", "rpc", undefined],
@@ -391,6 +417,27 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 		fs.writeFileSync(path.join(registryDir, "bad.json"), "{not json");
 		const records = registry.readConsoles({ consolesDir: registryDir, now: registryNow, ttlMs: 15_000 });
 		check("registry：过滤 stale/坏 JSON，保留 2 条", records.length === 2 && records.every((record) => record.sessionId !== "sess-stale"), JSON.stringify(records.map((r) => r.sessionId)));
+		// 同 pid 同会话两条注册：心跳序会轮流翻转，必须按 startedAt 留新桥；不同会话（同 pid）照常保留。
+		const dupDir = path.join(tmp, "registry-dup");
+		fs.mkdirSync(dupDir, { recursive: true });
+		fs.writeFileSync(
+			path.join(dupDir, "old.json"),
+			JSON.stringify(makeReg({ port: 1, startedAt: new Date(registryNow - 3000).toISOString(), heartbeatAt: new Date(registryNow).toISOString() })),
+		);
+		fs.writeFileSync(
+			path.join(dupDir, "new.json"),
+			JSON.stringify(makeReg({ port: 2, startedAt: new Date(registryNow - 1000).toISOString(), heartbeatAt: new Date(registryNow - 1000).toISOString() })),
+		);
+		fs.writeFileSync(
+			path.join(dupDir, "other.json"),
+			JSON.stringify(makeReg({ port: 3, sessionId: "sess-b", sessionFile: sessionB, token: "b".repeat(64) })),
+		);
+		const deduped = registry.readConsoles({ consolesDir: dupDir, now: registryNow, ttlMs: 15_000 });
+		check(
+			"registry：同 pid 同会话只留 startedAt 最新的一条，同 pid 不同会话保留",
+			deduped.length === 2 && deduped.some((r) => r.port === 2) && !deduped.some((r) => r.port === 1) && deduped.some((r) => r.port === 3),
+			JSON.stringify(deduped.map((r) => r.port)),
+		);
 		const pub = registry.publicConsoles(records);
 		check(
 			"registry：public 投影不含 token/port/sessionFile/cwd",
