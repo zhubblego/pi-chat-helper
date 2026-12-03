@@ -6307,8 +6307,8 @@ mainInner.addEventListener("keydown", (e) => {
 
 el("source-btn").addEventListener("click", () => setSourceMenuOpen(!state.sourceMenuOpen));
 
-/** 工作区切换（轨迹/知识/任务）：侧栏区块、工具栏与主视图联动显隐。
- * 知识/任务尚未接入数据，先呈现结构占位；浮层菜单随手收起。 */
+/** 工作区切换（轨迹/知识/任务/智能体/技能库/Issue/群）：侧栏区块、工具栏与主视图联动显隐。
+ * 知识/任务/智能体/技能库/Issue/群尚未接入数据，先呈现结构占位；浮层菜单随手收起。 */
 function switchWorkspace(id) {
 	if (id === state.workspace || !id) return;
 	state.workspace = id;
@@ -6318,9 +6318,14 @@ function switchWorkspace(id) {
 		if (active) tab.setAttribute("aria-current", "page");
 		else tab.removeAttribute("aria-current");
 	}
+	// 侧栏区块与主视图的 id 跟工作区同名（xx-section / xx-view），知识页例外（目录树由 knowledge-side-root 挂载）
 	const sections = { trace: "session-section", knowledge: "knowledge-section", distill: "tasks-section" };
-	for (const [ws, sectionId] of Object.entries(sections)) el(sectionId).hidden = ws !== id;
 	const views = { trace: "main-inner", knowledge: "knowledge-view", distill: "distill-view" };
+	for (const ws of ["agents", "skills", "issues", "groups"]) {
+		sections[ws] = `${ws}-section`;
+		views[ws] = `${ws}-view`;
+	}
+	for (const [ws, sectionId] of Object.entries(sections)) el(sectionId).hidden = ws !== id;
 	for (const [ws, viewId] of Object.entries(views)) el(viewId).hidden = ws !== id;
 	// 轨迹专属头部与工具栏：仅轨迹工作区显示
 	el("trace-intro").hidden = id !== "trace";

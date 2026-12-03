@@ -740,6 +740,16 @@ const check = (label, cond, extra = "") => {
 	// ---- 回归守卫：会话表头的分组总开关 ----
 	check("主题首帧由服务端 __TW_BOOT__ 注入，不再读 tw.theme", indexSource.includes("__TW_BOOT__") && !indexSource.includes('localStorage.getItem("tw.theme")'));
 	check("会话表头有分组总开关按钮", indexSource.includes('id="groups-toggle"'));
+	check(
+		"工作区标签：任务右侧增加智能体／技能库／Issue／群，侧栏区块与主视图按 xx-section / xx-view 联动",
+		['agents"><span class="tab-mark" aria-hidden="true"></span>智能体', 'skills"><span class="tab-mark" aria-hidden="true"></span>技能库', 'issues"><span class="tab-mark" aria-hidden="true"></span>Issue', 'groups"><span class="tab-mark" aria-hidden="true"></span>群'].every((s) => indexSource.includes(`data-workspace="${s}`)) &&
+			indexSource.indexOf('data-workspace="distill"') < indexSource.indexOf('data-workspace="agents"') &&
+			indexSource.indexOf('data-workspace="groups"') < indexSource.indexOf('class="topbar-right"') &&
+			["agents", "skills", "issues", "groups"].every((ws) => indexSource.includes(`id="${ws}-section"`) && indexSource.includes(`id="${ws}-view"`)) &&
+			appSource.includes('for (const ws of ["agents", "skills", "issues", "groups"])') &&
+			appSource.includes("sections[ws] = `${ws}-section`") &&
+			appSource.includes("views[ws] = `${ws}-view`"),
+	);
 	check("分组总开关的同步态与点击都接上了", appSource.includes("function updateGroupsToggle") && appSource.includes('el("groups-toggle").addEventListener("click"'));
 
 	// ---- 回归守卫：轮次头三控件（剪刀裁剪 / checkbox 选中 / 点击轮号折叠） ----

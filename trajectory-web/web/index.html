@@ -36,6 +36,10 @@
 			<button class="workspace-tab active" type="button" data-workspace="trace" aria-current="page"><span class="tab-mark" aria-hidden="true"></span>轨迹</button>
 			<button class="workspace-tab" type="button" data-workspace="knowledge"><span class="tab-mark" aria-hidden="true"></span>知识</button>
 			<button class="workspace-tab" type="button" data-workspace="distill"><span class="tab-mark" aria-hidden="true"></span>任务</button>
+			<button class="workspace-tab" type="button" data-workspace="agents"><span class="tab-mark" aria-hidden="true"></span>智能体</button>
+			<button class="workspace-tab" type="button" data-workspace="skills"><span class="tab-mark" aria-hidden="true"></span>技能库</button>
+			<button class="workspace-tab" type="button" data-workspace="issues"><span class="tab-mark" aria-hidden="true"></span>Issue</button>
+			<button class="workspace-tab" type="button" data-workspace="groups"><span class="tab-mark" aria-hidden="true"></span>群</button>
 		</nav>
 		<div class="topbar-right">
 			<span id="sync-dot" class="dot"></span>
@@ -88,6 +92,31 @@
 					<span class="section-title">任务中心</span>
 				</div>
 				<div class="side-empty">蒸馏任务接入开发中，暂无任务</div>
+			</section>
+			<!-- 智能体／技能库／Issue／群：与任务同款结构占位，数据后续接入 -->
+			<section id="agents-section" class="sidebar-block session-section" hidden>
+				<div class="section-head">
+					<span class="section-title">智能体</span>
+				</div>
+				<div class="side-empty">智能体接入开发中，暂无智能体</div>
+			</section>
+			<section id="skills-section" class="sidebar-block session-section" hidden>
+				<div class="section-head">
+					<span class="section-title">技能库</span>
+				</div>
+				<div class="side-empty">技能库接入开发中，暂无技能</div>
+			</section>
+			<section id="issues-section" class="sidebar-block session-section" hidden>
+				<div class="section-head">
+					<span class="section-title">Issue</span>
+				</div>
+				<div class="side-empty">Issue 接入开发中，暂无条目</div>
+			</section>
+			<section id="groups-section" class="sidebar-block session-section" hidden>
+				<div class="section-head">
+					<span class="section-title">群</span>
+				</div>
+				<div class="side-empty">群接入开发中，暂无群组</div>
 			</section>
 		</aside>
 		<main id="main">
@@ -161,6 +190,54 @@
 						</div>
 					</div>
 					<div class="empty">任务系统尚未接入——工作区结构已就位，队列与工作流在后续版本实现</div>
+			</div>
+		</section>
+			<section id="agents-view" class="workspace-view" hidden>
+				<div class="page-content">
+					<div class="page-heading">
+						<div class="page-heading-main">
+							<div class="breadcrumb">智能体　/　智能体概览</div>
+							<h1 class="page-title">智能体</h1>
+							<p class="page-subtitle">查看与配置可调用的智能体</p>
+						</div>
+					</div>
+					<div class="empty">智能体尚未接入——工作区结构已就位，列表与配置在后续版本实现</div>
+				</div>
+			</section>
+			<section id="skills-view" class="workspace-view" hidden>
+				<div class="page-content">
+					<div class="page-heading">
+						<div class="page-heading-main">
+							<div class="breadcrumb">技能库　/　技能概览</div>
+							<h1 class="page-title">技能库</h1>
+							<p class="page-subtitle">浏览与管理可用技能</p>
+						</div>
+					</div>
+					<div class="empty">技能库尚未接入——工作区结构已就位，技能列表与详情在后续版本实现</div>
+				</div>
+			</section>
+			<section id="issues-view" class="workspace-view" hidden>
+				<div class="page-content">
+					<div class="page-heading">
+						<div class="page-heading-main">
+							<div class="breadcrumb">Issue　/　问题跟踪</div>
+							<h1 class="page-title">Issue</h1>
+							<p class="page-subtitle">跟踪问题的提出、处理与关闭</p>
+						</div>
+					</div>
+					<div class="empty">Issue 尚未接入——工作区结构已就位，问题列表与详情在后续版本实现</div>
+				</div>
+			</section>
+			<section id="groups-view" class="workspace-view" hidden>
+				<div class="page-content">
+					<div class="page-heading">
+						<div class="page-heading-main">
+							<div class="breadcrumb">群　/　群组概览</div>
+							<h1 class="page-title">群</h1>
+							<p class="page-subtitle">多智能体协作群组</p>
+						</div>
+					</div>
+					<div class="empty">群尚未接入——工作区结构已就位，群组与成员在后续版本实现</div>
 				</div>
 			</section>
 		</main>
